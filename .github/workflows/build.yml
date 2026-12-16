@@ -45,7 +45,8 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/*.apk canape.apk
           TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" canape.apk --title "Canapé $TAG" --notes "APK signé" --repo "${{ github.repository }}"
+          cp app/build/outputs/mapping/release/mapping.txt mapping.txt
+          gh release create "$TAG" canape.apk mapping.txt --title "Canapé $TAG" --notes "APK signé" --repo "${{ github.repository }}"
 
       - uses: actions/upload-artifact@v4
         with:
