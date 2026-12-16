@@ -38,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
@@ -137,10 +136,10 @@ private fun CategoryColumn(
     val focus = LocalFocusManager.current
     Column(Modifier.width(230.dp).fillMaxHeight()) {
         SectionTitle(title)
-        // En revenant dans la colonne, le focus retourne sur la dernière catégorie survolée.
+        // Pas de focusRestorer ici : en Compose 1.7 il fait planter les listes quand
+        // elles sont retirées de l'écran (« Release should only be called once »).
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.focusRestorer(),
         ) {
             if (showFavorites) item(key = "fav") {
                 CategoryRow("★  Favoris", selected == FAVORITES, { onSelect(FAVORITES) }, Modifier) {
@@ -232,7 +231,6 @@ private fun ChannelList(
     LazyColumn(
         state = listState,
         verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.focusRestorer(),
     ) {
         itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
             val current = epg[ch.id]?.firstOrNull { now in it.start until it.end }
