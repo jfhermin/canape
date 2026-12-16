@@ -14,8 +14,8 @@ android {
         applicationId = "com.canape.tv"
         minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
     }
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).

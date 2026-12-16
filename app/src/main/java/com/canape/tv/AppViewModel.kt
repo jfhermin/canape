@@ -35,6 +35,8 @@ sealed interface Screen {
 
 enum class Section { LIVE, MOVIES }
 
+const val FAVORITES = "__favoris__"
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val http = OkHttpClient.Builder()
@@ -61,11 +63,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val liveCategories = MutableStateFlow<List<Category>>(emptyList())
     private val allChannels = MutableStateFlow<List<LiveChannel>>(emptyList())
-    val selectedLiveCategory = MutableStateFlow<String?>(null) // null = toutes
+    val selectedLiveCategory = MutableStateFlow<String?>(null) // null = toutes, FAVORITES = favoris
+    val favorites = MutableStateFlow<Set<Int>>(emptySet())
     val channels: StateFlow<List<LiveChannel>> =
-        combine(allChannels, selectedLiveCategory) { list, cat ->
-            if (cat == null) list else list.filter { it.categoryId == cat }
+        combine(allChannels, selectedLiveCategory, favorites) { list, cat, fav ->
+            when (cat) {
+                null -> list
+                FAVORITES -> list.filter { it.id in fav }
+                else -> list.filter { it.categoryId == cat }
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun toggleFavorite(channel: LiveChannel) {
+        val next = favorites.value.let { if (channel.id in it) it - channel.id else it + channel.id }
+        favorites.value = next
+        viewModelScope.launch { store.setFavorites(next) }
+    }
 
     val vodCategories = MutableStateFlow<List<Category>>(emptyList())
     private val allVod = MutableStateFlow<List<VodItem>>(emptyList())
@@ -89,6 +102,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             liveFormat = store.liveFormat()
             lastChannelId.value = store.lastChannelId()
+            favorites.value = store.favorites()
+            if (favorites.value.isNotEmpty()) selectedLiveCategory.value = FAVORITES
             val saved = store.credentials()
             crashReport.value = CrashReporter.takeReport(
                 getApplication(), listOfNotNull(saved?.password, saved?.username))
@@ -136,6 +151,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selectedLiveCategory.value = null; selectedVodCategory.value = null
             epg.value = emptyMap(); epgFetchedAt.clear()
             lastChannelId.value = null
+            favorites.value = emptySet()
             screen.value = Screen.Login
         }
     }

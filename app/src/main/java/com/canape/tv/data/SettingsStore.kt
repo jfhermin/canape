@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 
@@ -19,6 +20,7 @@ class SettingsStore(private val context: Context) {
     private val kPassEnc = stringPreferencesKey("password_enc")
     private val kFormat = stringPreferencesKey("live_format")
     private val kLastChannel = intPreferencesKey("last_channel_id")
+    private val kFavorites = stringSetPreferencesKey("favorites")
 
     suspend fun credentials(): Credentials? {
         val p = context.dataStore.data.first()
@@ -40,6 +42,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun lastChannelId(): Int? = context.dataStore.data.first()[kLastChannel]
     suspend fun setLastChannelId(id: Int) { context.dataStore.edit { it[kLastChannel] = id } }
+
+    suspend fun favorites(): Set<Int> =
+        context.dataStore.data.first()[kFavorites].orEmpty().mapNotNull { it.toIntOrNull() }.toSet()
+    suspend fun setFavorites(ids: Set<Int>) {
+        context.dataStore.edit { it[kFavorites] = ids.map(Int::toString).toSet() }
+    }
 
     suspend fun clear() { context.dataStore.edit { it.clear() } }
 }

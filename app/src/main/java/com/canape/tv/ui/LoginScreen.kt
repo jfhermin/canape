@@ -84,7 +84,7 @@ fun LoginScreen(vm: AppViewModel) {
         // Carte de connexion
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.width(480.dp).clip(RoundedCornerShape(20.dp)).background(Panel).padding(32.dp),
+                Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Panel).padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text("Connexion", style = MaterialTheme.typography.headlineSmall)

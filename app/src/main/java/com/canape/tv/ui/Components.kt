@@ -35,6 +35,7 @@ fun CanapeListItem(
     onClick: () -> Unit,
     headline: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     leading: (@Composable BoxScope.() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -42,6 +43,7 @@ fun CanapeListItem(
     ListItem(
         selected = selected,
         onClick = onClick,
+        onLongClick = onLongClick,
         headlineContent = headline,
         supportingContent = supporting,
         leadingContent = leading,

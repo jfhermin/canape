@@ -18,16 +18,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Palette « soirée canapé » : nuit bleutée + orange chaleureux.
-val Accent = Color(0xFFFF8A3D)
-val AccentSoft = Color(0x33FF8A3D)
-val OnAccent = Color(0xFF1A0F06)
-val Night = Color(0xFF0B1020)
-val NightTop = Color(0xFF151D33)
-val Panel = Color(0xFF151C2E)
-val PanelHigh = Color(0xFF1E2740)
-val TextMain = Color(0xFFF2F4F8)
-val Muted = Color(0xFF9AA4B8)
+// Palette « soirée canapé » : anthracite profond + orange chaleureux.
+val Accent = Color(0xFFFF7A3D)
+val AccentSoft = Color(0x33FF7A3D)
+val OnAccent = Color(0xFF1A0E06)
+val Night = Color(0xFF0D0E13)
+val NightTop = Color(0xFF1B1D26)
+val Panel = Color(0xFF181A22)
+val PanelHigh = Color(0xFF252834)
+val TextMain = Color(0xFFF4F4F6)
+val Muted = Color(0xFF9A9DAA)
 val Danger = Color(0xFFFF6B6B)
 
 @Composable

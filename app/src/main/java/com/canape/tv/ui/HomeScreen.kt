@@ -50,11 +50,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.canape.tv.AppViewModel
+import com.canape.tv.FAVORITES
 import com.canape.tv.R
 import com.canape.tv.Section
 import com.canape.tv.data.Category
@@ -64,50 +68,62 @@ import com.canape.tv.data.LiveChannel
 @Composable
 fun HomeScreen(vm: AppViewModel) {
     val section by vm.section.collectAsStateWithLifecycle()
-    Row(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        NavRail(vm, section)
-        when (section) {
-            Section.LIVE -> LiveSection(vm)
-            Section.MOVIES -> MoviesSection(vm)
+    Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 20.dp)) {
+        TopBar(vm, section)
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            when (section) {
+                Section.LIVE -> LiveSection(vm)
+                Section.MOVIES -> MoviesSection(vm)
+            }
         }
     }
 }
 
-// ---------------------------------------------------------------- Menu latéral
+// ---------------------------------------------------------------- Barre du haut
 
 @Composable
-private fun NavRail(vm: AppViewModel, section: Section) {
+private fun TopBar(vm: AppViewModel, section: Section) {
     val account by vm.account.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     var confirmLogout by remember { mutableStateOf(false) }
-    Column(Modifier.width(210.dp).fillMaxHeight()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(36.dp))
-            Text("Canapé", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 10.dp))
-        }
-        Text(rememberClock(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light,
-            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 24.dp))
-
-        CanapeListItem(section == Section.LIVE, { vm.section.value = Section.LIVE }, { Text("TV en direct") })
-        CanapeListItem(section == Section.MOVIES, { vm.section.value = Section.MOVIES }, { Text("Films") })
-        Spacer(Modifier.height(16.dp))
-        CanapeListItem(false, { vm.refresh() }, { Text(if (loading) "Actualisation…" else "Actualiser") })
-        CanapeListItem(
-            selected = false,
-            onClick = { if (confirmLogout) vm.logout() else confirmLogout = true },
-            headline = { Text(if (confirmLogout) "Confirmer ?" else "Se déconnecter") },
-            modifier = Modifier.onFocusChanged { if (!it.isFocused) confirmLogout = false },
-        )
-
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(36.dp))
+        Text("Canapé", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 10.dp, end = 28.dp))
+        Chip("TV en direct", section == Section.LIVE) { vm.section.value = Section.LIVE }
+        Chip("Films", section == Section.MOVIES) { vm.section.value = Section.MOVIES }
         Spacer(Modifier.weight(1f))
-        account?.expiresAt?.let {
-            Text("Abonnement jusqu'au\n${dayDate(it)}", color = Muted, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 8.dp))
+        Chip(if (loading) "Actualisation…" else "Actualiser", false) { vm.refresh() }
+        Chip(
+            if (confirmLogout) "Confirmer ?" else "Déconnexion", false,
+            Modifier.onFocusChanged { if (!it.isFocused) confirmLogout = false },
+        ) { if (confirmLogout) vm.logout() else confirmLogout = true }
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 20.dp)) {
+            Text(rememberClock(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Light)
+            account?.expiresAt?.let {
+                Text("Abonnement : ${dayDate(it)}", color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
         }
+    }
+}
+
+/** Bouton en pastille : orange plein au focus, orange doux quand il est actif. */
+@Composable
+private fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.padding(end = 8.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) AccentSoft else Color.Transparent,
+            contentColor = if (selected) Accent else TextMain,
+            focusedContainerColor = Accent,
+            focusedContentColor = OnAccent,
+        ),
+    ) {
+        Text(text, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
     }
 }
 
@@ -115,15 +131,22 @@ private fun NavRail(vm: AppViewModel, section: Section) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun CategoryColumn(title: String, cats: List<Category>, selected: String?, onSelect: (String?) -> Unit) {
+private fun CategoryColumn(
+    title: String, cats: List<Category>, selected: String?, showFavorites: Boolean = false, onSelect: (String?) -> Unit,
+) {
     val focus = LocalFocusManager.current
-    Column(Modifier.width(250.dp).fillMaxHeight()) {
+    Column(Modifier.width(230.dp).fillMaxHeight()) {
         SectionTitle(title)
         // En revenant dans la colonne, le focus retourne sur la dernière catégorie survolée.
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.focusRestorer(),
         ) {
+            if (showFavorites) item(key = "fav") {
+                CategoryRow("★  Favoris", selected == FAVORITES, { onSelect(FAVORITES) }, Modifier) {
+                    focus.moveFocus(FocusDirection.Right)
+                }
+            }
             item(key = "all") {
                 CategoryRow("Toutes", selected == null, { onSelect(null) }, Modifier) {
                     focus.moveFocus(FocusDirection.Right)
@@ -162,16 +185,21 @@ private fun RowScope.LiveSection(vm: AppViewModel) {
     val lastId by vm.lastChannelId.collectAsStateWithLifecycle()
     var focused by remember { mutableStateOf<LiveChannel?>(null) }
 
-    CategoryColumn("Catégories", cats, sel) { vm.selectedLiveCategory.value = it }
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    CategoryColumn("Catégories", cats, sel, showFavorites = true) { vm.selectedLiveCategory.value = it }
 
     Column(Modifier.weight(1f).fillMaxHeight()) {
         SectionTitle(if (channels.isEmpty()) "Chaînes" else "${channels.size} chaînes")
         when {
             channels.isEmpty() && loading -> CenteredMessage("Chargement des chaînes…")
             channels.isEmpty() && error != null -> CenteredMessage("Impossible de charger les chaînes", error)
+            channels.isEmpty() && sel == FAVORITES ->
+                CenteredMessage("Aucun favori", "Restez appuyé sur OK sur une chaîne pour l'ajouter.")
             channels.isEmpty() -> CenteredMessage("Aucune chaîne dans cette catégorie")
-            else -> ChannelList(vm, channels, epg, lastId) { focused = it }
+            else -> Box(Modifier.weight(1f)) { ChannelList(vm, channels, epg, lastId, favorites) { focused = it } }
         }
+        Text("OK : regarder   ·   Appui long : favori", color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp))
     }
 
     InfoPanel(focused ?: channels.firstOrNull { it.id == lastId }, epg)
@@ -184,6 +212,7 @@ private fun ChannelList(
     channels: List<LiveChannel>,
     epg: Map<Int, List<EpgEntry>>,
     lastId: Int?,
+    favorites: Set<Int>,
     onFocused: (LiveChannel) -> Unit,
 ) {
     val startIndex = remember(channels) { channels.indexOfFirst { it.id == lastId }.coerceAtLeast(0) }
@@ -210,6 +239,7 @@ private fun ChannelList(
             CanapeListItem(
                 selected = ch.id == lastId,
                 onClick = { vm.openLive(index) },
+                onLongClick = { vm.toggleFavorite(ch) },
                 modifier = Modifier
                     .then(if (index == startIndex) Modifier.focusRequester(restore) else Modifier)
                     .onFocusChanged { if (it.isFocused) { onFocused(ch); vm.requestEpg(ch) } },
@@ -231,7 +261,10 @@ private fun ChannelList(
                         }
                     }
                 }) else null,
-                trailing = if (ch.hasCatchup) ({ Text("Replay", style = MaterialTheme.typography.labelSmall) }) else null,
+                trailing = if (ch.id in favorites || ch.hasCatchup) ({
+                    Text(listOfNotNull(if (ch.hasCatchup) "Replay" else null, if (ch.id in favorites) "★" else null)
+                        .joinToString("  "), style = MaterialTheme.typography.labelMedium)
+                }) else null,
             )
         }
     }
@@ -241,10 +274,10 @@ private fun ChannelList(
 private fun InfoPanel(channel: LiveChannel?, epg: Map<Int, List<EpgEntry>>) {
     val now = System.currentTimeMillis() / 1000
     Column(
-        Modifier.width(360.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Panel).padding(24.dp),
+        Modifier.width(300.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Panel).padding(22.dp),
     ) {
         if (channel == null) {
-            CenteredMessage("Choisissez une chaîne", "Le programme s'affiche ici.")
+            CenteredMessage("Choisissez une chaîne", "Son programme s'affiche ici.")
         } else {
             ChannelDetails(channel, epg, now)
         }

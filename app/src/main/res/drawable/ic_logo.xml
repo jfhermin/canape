@@ -1,12 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Logo Canapé : un canapé stylisé avec un bouton lecture -->
+<!-- Logo Canapé : canapé blanc avec un bouton lecture, sur un carré arrondi orange -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp"
-    android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#FFFF8A3D"
-        android:pathData="M10,14h28a4,4 0,0 1,4 4v6h-4a4,4 0,0 0,-4 4v2H14v-2a4,4 0,0 0,-4 -4H6v-6a4,4 0,0 1,4 -4z" />
-    <path android:fillColor="#FFFFB27A"
-        android:pathData="M4,26h6a2,2 0,0 1,2 2v4h24v-4a2,2 0,0 1,2 -2h6v10a2,2 0,0 1,-2 2H6a2,2 0,0 1,-2 -2z" />
-    <path android:fillColor="#FF0B1020" android:pathData="M21,17 L21,25 L28,21 Z" />
-    <path android:fillColor="#FFFF8A3D" android:pathData="M8,38h4v4h-4zM36,38h4v4h-4z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M26,0h56a26,26 0,0 1,26 26v56a26,26 0,0 1,-26 26H26A26,26 0,0 1,0 82V26A26,26 0,0 1,26 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0"
+                android:endX="108" android:endY="108"
+                android:startColor="#FFFFB347" android:endColor="#FFFF5E3A" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M34,30h40a9,9 0,0 1,9 9v17H25V39a9,9 0,0 1,9 -9z" />
+    <path android:fillColor="#FFFF7A3D" android:pathData="M49,36.5L49,51.5L61.5,44Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17,50a7,7 0,0 1,14 0v24H17z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M77,50a7,7 0,0 1,14 0v24H77z" />
+    <path android:fillColor="#EBFFFFFF" android:pathData="M29,58h50v12H29z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17,70h74v6a4,4 0,0 1,-4 4H21a4,4 0,0 1,-4 -4z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M23,80h6v6h-6zM79,80h6v6h-6z" />
 </vector>
