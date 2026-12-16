@@ -95,6 +95,8 @@ fun LivePlayerScreen(vm: AppViewModel, channelId: Int) {
     val rootFocus = remember { FocusRequester() }
     val channel = channels[index]
 
+    fun goTo(i: Int) { if (i != index) { previous = index; index = i } }
+
     LaunchedEffect(index) {
         vm.playLive(channel)
         vm.requestEpg(channel)
@@ -115,7 +117,6 @@ fun LivePlayerScreen(vm: AppViewModel, channelId: Int) {
     LaunchedEffect(showList) { if (!showList) { withFrameNanos { }; runCatching { rootFocus.requestFocus() } } }
     BackHandler { if (showList) showList = false else vm.backToHome() }
 
-    fun goTo(i: Int) { if (i != index) { previous = index; index = i } }
     fun zap(delta: Int) { goTo((index + delta).mod(channels.size)) }
 
     Box(
