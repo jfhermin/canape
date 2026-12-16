@@ -36,6 +36,16 @@ jobs:
           CANAPE_KEY_PASSWORD: ${{ secrets.CANAPE_KEY_PASSWORD }}
         run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
 
+      # Lien public court pour Downloader sur la Fire TV (adresse aléatoire, non répertoriée).
+      - name: Publier un lien de téléchargement direct
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" canape.apk
+          URL=$(curl -sS --retry 3 -F reqtype=fileupload -F fileToUpload=@canape.apk https://catbox.moe/user/api.php)
+          echo "CANAPE_APK_URL=$URL"
+          echo "### Lien pour Downloader : $URL" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Canape-apk
