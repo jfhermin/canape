@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,7 +20,7 @@ android {
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
     // Des variables d'environnement CANAPE_* peuvent la remplacer si besoin.
-    val signingProps = java.util.Properties().apply {
+    val signingProps = Properties().apply {
         val f = file("signing/signing.properties")
         if (f.exists()) f.inputStream().use { load(it) }
     }
