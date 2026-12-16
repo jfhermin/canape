@@ -42,7 +42,13 @@ jobs:
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           cp "$APK" canape.apk
-          URL=$(curl -sS --retry 3 -F reqtype=fileupload -F fileToUpload=@canape.apk https://catbox.moe/user/api.php)
+          # Hébergeurs sans compte, essayés dans l'ordre (liens temporaires).
+          URL=$(curl -sS --retry 2 -F reqtype=fileupload -F time=72h -F fileToUpload=@canape.apk \
+                https://litterbox.catbox.moe/resources/internals/api.php || true)
+          case "$URL" in https://*) ;; *)
+            URL=$(curl -sS --retry 2 -F file=@canape.apk https://tmpfiles.org/api/v1/upload \
+                  | sed -n 's#.*"url":"http[s]*://tmpfiles.org/\([^"]*\)".*#https://tmpfiles.org/dl/\1#p') ;;
+          esac
           echo "CANAPE_APK_URL=$URL"
           echo "### Lien pour Downloader : $URL" >> "$GITHUB_STEP_SUMMARY"
 
