@@ -24,14 +24,15 @@ android {
         val f = file("signing/signing.properties")
         if (f.exists()) f.inputStream().use { load(it) }
     }
-    val ksFile = (System.getenv("CANAPE_KEYSTORE")?.let { file(it) } ?: file("signing/canape.jks"))
+    fun env(name: String) = System.getenv(name)?.takeIf { it.isNotBlank() }
+    val ksFile = env("CANAPE_KEYSTORE")?.let { file(it) } ?: file("signing/canape.jks")
     signingConfigs {
         if (ksFile.exists()) {
             create("release") {
                 storeFile = ksFile
-                storePassword = System.getenv("CANAPE_KEYSTORE_PASSWORD") ?: signingProps.getProperty("storePassword")
-                keyAlias = System.getenv("CANAPE_KEY_ALIAS") ?: signingProps.getProperty("keyAlias")
-                keyPassword = System.getenv("CANAPE_KEY_PASSWORD") ?: signingProps.getProperty("keyPassword")
+                storePassword = env("CANAPE_KEYSTORE_PASSWORD") ?: signingProps.getProperty("storePassword")
+                keyAlias = env("CANAPE_KEY_ALIAS") ?: signingProps.getProperty("keyAlias")
+                keyPassword = env("CANAPE_KEY_PASSWORD") ?: signingProps.getProperty("keyPassword")
             }
         }
     }
