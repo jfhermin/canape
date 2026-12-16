@@ -23,7 +23,7 @@ Inspiré de Tivimate, sans version payante.
   pour le serveur comme pour les logos ; extensions de fichiers filtrées
 - HTTPS : seuls les certificats système sont acceptés. HTTP reste autorisé car la
   quasi-totalité des fournisseurs Xtream n'offrent que HTTP
-- Clé de signature hors du dépôt (secrets GitHub)
+- Clé de signature fixe dans `app/signing/` : le dépôt doit rester **privé**
 
 ## Tests
 `./gradlew testDebugUnitTest` : 18 tests (analyse JSON tolérante, saisie, encodage des

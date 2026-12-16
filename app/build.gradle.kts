@@ -16,16 +16,20 @@ android {
         versionName = "0.2.0"
     }
 
-    // Signature : la clé n'est JAMAIS dans le dépôt. Elle vient des variables
-    // d'environnement (secrets GitHub) ; sans elles, la clé de debug locale est utilisée.
-    val ksFile = System.getenv("CANAPE_KEYSTORE")?.let { file(it) }
+    // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
+    // Des variables d'environnement CANAPE_* peuvent la remplacer si besoin.
+    val signingProps = java.util.Properties().apply {
+        val f = file("signing/signing.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    val ksFile = (System.getenv("CANAPE_KEYSTORE")?.let { file(it) } ?: file("signing/canape.jks"))
     signingConfigs {
-        if (ksFile != null && ksFile.exists()) {
+        if (ksFile.exists()) {
             create("release") {
                 storeFile = ksFile
-                storePassword = System.getenv("CANAPE_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("CANAPE_KEY_ALIAS")
-                keyPassword = System.getenv("CANAPE_KEY_PASSWORD")
+                storePassword = System.getenv("CANAPE_KEYSTORE_PASSWORD") ?: signingProps.getProperty("storePassword")
+                keyAlias = System.getenv("CANAPE_KEY_ALIAS") ?: signingProps.getProperty("keyAlias")
+                keyPassword = System.getenv("CANAPE_KEY_PASSWORD") ?: signingProps.getProperty("keyPassword")
             }
         }
     }
