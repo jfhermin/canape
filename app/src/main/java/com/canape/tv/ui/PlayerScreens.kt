@@ -210,11 +210,14 @@ private fun LiveOptions(
 ) {
     val player = vm.playerManager.player
     val close = { setMenu(null) }
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val sleepAtState by vm.sleepAt.collectAsStateWithLifecycle()
     when (menu) {
         "main" -> {
-            val fav = channel.id in vm.favorites.value
-            val format = vm.prefs.value.liveFormat
-            val sleepAt = vm.sleepAt.value
+            val fav = channel.id in favorites
+            val format = prefs.liveFormat
+            val sleepAt = sleepAtState
             ActionDialog(
                 title = channel.name,
                 subtitle = "Options de lecture",
