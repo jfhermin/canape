@@ -2,7 +2,10 @@ package com.canape.tv.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeToSequence
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -13,7 +16,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.ByteString.Companion.decodeBase64
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 
 /** Erreur à afficher telle quelle à l'utilisateur (sans URL ni identifiant). */
 class XtreamException(message: String) : IOException(message)
@@ -61,6 +66,26 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
             }
         }
 
+    /**
+     * Télécharge directement dans un fichier, sans tout garder en mémoire :
+     * certaines listes de films pèsent des dizaines de Mo.
+     */
+    suspend fun download(action: String, dest: File) = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(apiUrl(action, emptyList())).build()
+        try {
+            http.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw XtreamException("Erreur du serveur (HTTP ${resp.code})")
+                val body = resp.body ?: throw XtreamException("Réponse vide du serveur")
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+        } catch (e: XtreamException) {
+            throw e
+        } catch (e: IOException) {
+            throw XtreamException("Serveur injoignable. Vérifiez l'adresse et votre connexion.")
+        }
+    }
+
     suspend fun authenticate(): AccountInfo = parseAccount(raw(null))
 
     suspend fun shortEpg(streamId: Int, limit: Int = 4): List<EpgEntry> =
@@ -90,8 +115,28 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
         fun parse(raw: String): JsonElement? =
             try { json.parseToJsonElement(raw) } catch (_: Exception) { null }
 
-        private fun array(raw: String): List<JsonObject> =
-            (parse(raw) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        /**
+         * Lit un tableau JSON objet par objet (faible mémoire). Un contenu qui n'est pas un
+         * tableau ({} ou page d'erreur) donne une liste vide ; un tableau tronqué garde le début.
+         */
+        @OptIn(ExperimentalSerializationApi::class)
+        private inline fun <T> streamArray(input: InputStream, map: (JsonObject) -> T?): List<T> {
+            val out = ArrayList<T>()
+            try {
+                val buffered = input.buffered()
+                buffered.mark(64)
+                var c = buffered.read()
+                while (c != -1 && Character.isWhitespace(c)) c = buffered.read()
+                if (c != '['.code) return out
+                buffered.reset()
+                for (el in json.decodeToSequence(buffered, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
+                    (el as? JsonObject)?.let(map)?.let(out::add)
+                }
+            } catch (_: Exception) {
+                // JSON invalide ou coupé : on garde ce qui a été lu.
+            }
+            return out
+        }
 
         fun parseAccount(raw: String): AccountInfo {
             val user = (parse(raw) as? JsonObject)?.get("user_info") as? JsonObject
@@ -110,13 +155,19 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
             )
         }
 
-        fun parseCategories(raw: String): List<Category> = array(raw).mapNotNull { o ->
-            Category(o.str("category_id") ?: return@mapNotNull null, o.str("category_name")?.trim() ?: "?")
-        }
+        fun parseCategories(raw: String): List<Category> = parseCategories(raw.byteInputStream())
 
-        fun parseLiveStreams(raw: String): List<LiveChannel> = array(raw).mapNotNull { o ->
+        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
+        fun parseCategories(input: InputStream): List<Category> = streamArray(input) { o ->
+            Category(o.str("category_id") ?: return@streamArray null, o.str("category_name")?.trim() ?: "?")
+        }.distinctBy { it.id }
+
+        fun parseLiveStreams(raw: String): List<LiveChannel> = parseLiveStreams(raw.byteInputStream())
+
+        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
+        fun parseLiveStreams(input: InputStream): List<LiveChannel> = streamArray(input) { o ->
             LiveChannel(
-                id = o.int("stream_id") ?: return@mapNotNull null,
+                id = o.int("stream_id") ?: return@streamArray null,
                 number = o.int("num") ?: 0,
                 name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans nom" },
                 logo = webUrl(o.str("stream_icon")),
@@ -124,18 +175,21 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 epgChannelId = o.str("epg_channel_id"),
                 hasCatchup = o.int("tv_archive") == 1,
             )
-        }
+        }.distinctBy { it.id }
 
-        fun parseVodStreams(raw: String): List<VodItem> = array(raw).mapNotNull { o ->
+        fun parseVodStreams(raw: String): List<VodItem> = parseVodStreams(raw.byteInputStream())
+
+        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
+        fun parseVodStreams(input: InputStream): List<VodItem> = streamArray(input) { o ->
             VodItem(
-                id = o.int("stream_id") ?: return@mapNotNull null,
+                id = o.int("stream_id") ?: return@streamArray null,
                 name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans titre" },
                 poster = webUrl(o.str("stream_icon")),
                 categoryId = o.str("category_id"),
                 extension = o.str("container_extension")?.takeIf { safeExtension.matches(it) } ?: "mp4",
                 rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
             )
-        }
+        }.distinctBy { it.id }
 
         fun parseShortEpg(raw: String): List<EpgEntry> {
             val listings = (parse(raw) as? JsonObject)?.get("epg_listings") as? JsonArray ?: return emptyList()

@@ -56,6 +56,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val loading = MutableStateFlow(false)
     val account = MutableStateFlow<AccountInfo?>(null)
 
+    /** Erreur ayant fermé l'app la dernière fois, affichée une fois au démarrage. */
+    val crashReport = MutableStateFlow<String?>(null)
+
     val liveCategories = MutableStateFlow<List<Category>>(emptyList())
     private val allChannels = MutableStateFlow<List<LiveChannel>>(emptyList())
     val selectedLiveCategory = MutableStateFlow<String?>(null) // null = toutes
@@ -87,6 +90,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             liveFormat = store.liveFormat()
             lastChannelId.value = store.lastChannelId()
             val saved = store.credentials()
+            crashReport.value = CrashReporter.takeReport(
+                getApplication(), listOfNotNull(saved?.password, saved?.username))
             if (saved == null) {
                 screen.value = Screen.Login
             } else {
@@ -122,7 +127,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             playerManager.stop()
             store.clear()
-            cache.clear()
+            withContext(Dispatchers.IO) { cache.clear() }
+            loadJob?.cancel()
             client = null
             account.value = null
             allChannels.value = emptyList(); liveCategories.value = emptyList()
@@ -136,34 +142,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = loadContent()
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     private fun loadContent() {
         val c = client ?: return
+        if (loadJob?.isActive == true) return
         loadError.value = null
-        viewModelScope.launch {
+        // Chargements l'un après l'autre (chaînes d'abord) pour limiter la mémoire utilisée.
+        loadJob = viewModelScope.launch {
             loading.value = true
-            launch { load(c, "live_categories", "get_live_categories", XtreamClient::parseCategories) { liveCategories.value = it } }
-            launch { load(c, "live_streams", "get_live_streams", XtreamClient::parseLiveStreams) { allChannels.value = it } }
-            launch { load(c, "vod_categories", "get_vod_categories", XtreamClient::parseCategories) { vodCategories.value = it } }
-            launch { load(c, "vod_streams", "get_vod_streams", XtreamClient::parseVodStreams) { allVod.value = it } }
-            launch { runCatching { c.authenticate() }.onSuccess { account.value = it } }
-        }.invokeOnCompletion { loading.value = false }
+            try {
+                load(c, "live_categories", "get_live_categories", { s: java.io.InputStream -> XtreamClient.parseCategories(s) }) { liveCategories.value = it }
+                load(c, "live_streams", "get_live_streams", { s: java.io.InputStream -> XtreamClient.parseLiveStreams(s) }) { allChannels.value = it }
+                runCatching { c.authenticate() }.onSuccess { account.value = it }
+                load(c, "vod_categories", "get_vod_categories", { s: java.io.InputStream -> XtreamClient.parseCategories(s) }) { vodCategories.value = it }
+                load(c, "vod_streams", "get_vod_streams", { s: java.io.InputStream -> XtreamClient.parseVodStreams(s) }) { allVod.value = it }
+            } finally {
+                loading.value = false
+            }
+        }
     }
 
     /** Affiche d'abord le cache disque, puis remplace par la version fraîche du serveur. */
     private suspend fun <T> load(
         c: XtreamClient, key: String, action: String,
-        parse: (String) -> List<T>, sink: (List<T>) -> Unit,
+        parse: (java.io.InputStream) -> List<T>, sink: (List<T>) -> Unit,
     ) {
-        val cached = cache.read(key)
-        if (cached != null) {
-            runCatching { withContext(Dispatchers.Default) { parse(cached) } }.onSuccess(sink)
+        val cached = withContext(Dispatchers.IO) {
+            cache.file(key)?.let { f -> runCatching { f.inputStream().use(parse) }.getOrNull() }
         }
+        if (cached != null) sink(cached)
         try {
-            val raw = c.raw(action)
-            val parsed = withContext(Dispatchers.Default) { parse(raw) }
-            sink(parsed)
-            cache.write(key, raw)
+            val tmp = cache.temp(key)
+            c.download(action, tmp)
+            val fresh = withContext(Dispatchers.IO) { tmp.inputStream().use(parse) }
+            // Une réponse vide ne remplace pas une liste en cache (serveur momentanément en panne).
+            if (fresh.isNotEmpty() || cached == null) {
+                sink(fresh)
+                cache.commit(key, tmp)
+            } else {
+                tmp.delete()
+            }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             if (cached == null) loadError.value = e.message ?: "Chargement impossible"
         }
     }

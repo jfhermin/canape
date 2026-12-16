@@ -14,8 +14,8 @@ android {
         applicationId = "com.canape.tv"
         minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
@@ -50,7 +50,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     lint {
         abortOnError = true
         checkReleaseBuilds = true

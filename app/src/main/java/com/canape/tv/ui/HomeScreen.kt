@@ -117,23 +117,20 @@ private fun NavRail(vm: AppViewModel, section: Section) {
 @Composable
 private fun CategoryColumn(title: String, cats: List<Category>, selected: String?, onSelect: (String?) -> Unit) {
     val focus = LocalFocusManager.current
-    val selectedReq = remember { FocusRequester() }
-    fun Modifier.markSelected(isSel: Boolean) = if (isSel) focusRequester(selectedReq) else this
     Column(Modifier.width(250.dp).fillMaxHeight()) {
         SectionTitle(title)
-        // En revenant dans la colonne, le focus retourne sur la catégorie active
-        // (et non sur celle qui se trouve à la même hauteur), pour ne pas changer de liste par erreur.
+        // En revenant dans la colonne, le focus retourne sur la dernière catégorie survolée.
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.focusRestorer { selectedReq },
+            modifier = Modifier.focusRestorer(),
         ) {
             item(key = "all") {
-                CategoryRow("Toutes", selected == null, { onSelect(null) }, Modifier.markSelected(selected == null)) {
+                CategoryRow("Toutes", selected == null, { onSelect(null) }, Modifier) {
                     focus.moveFocus(FocusDirection.Right)
                 }
             }
             items(cats, key = { it.id }) { cat ->
-                CategoryRow(cat.name, selected == cat.id, { onSelect(cat.id) }, Modifier.markSelected(selected == cat.id)) {
+                CategoryRow(cat.name, selected == cat.id, { onSelect(cat.id) }, Modifier) {
                     focus.moveFocus(FocusDirection.Right)
                 }
             }

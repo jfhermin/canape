@@ -97,6 +97,33 @@ class XtreamClientTest {
         assertTrue(XtreamClient.parseVodStreams("").isEmpty())
     }
 
+    @Test fun `listes - doublons retires et tableau tronque garde le debut`() {
+        val dup = """[{"stream_id":1,"name":"A"},{"stream_id":1,"name":"A bis"},{"stream_id":2,"name":"B"}]"""
+        assertEquals(listOf(1, 2), XtreamClient.parseLiveStreams(dup).map { it.id })
+        val cats = """[{"category_id":"5","category_name":"x"},{"category_id":"5","category_name":"y"}]"""
+        assertEquals(1, XtreamClient.parseCategories(cats).size)
+        val cut = """[{"stream_id":1,"name":"A"},{"stream_id":2,"na"""
+        assertEquals(listOf(1), XtreamClient.parseVodStreams(cut).map { it.id })
+    }
+
+    @Test fun `listes - 200 000 films lus en flux sans saturer la memoire`() {
+        val n = 200_000
+        val input = object : java.io.InputStream() {
+            var i = -1; var buf = "[".toByteArray(); var pos = 0
+            override fun read(): Int {
+                if (pos >= buf.size) {
+                    i++
+                    if (i > n) return -1
+                    buf = if (i == n) "]".toByteArray()
+                    else ((if (i > 0) "," else "") + """{"stream_id":$i,"name":"Film numéro $i","stream_icon":"http://img/$i.jpg","category_id":"${i % 50}","container_extension":"mkv","plot":"${"x".repeat(300)}"}""").toByteArray()
+                    pos = 0
+                }
+                return buf[pos++].toInt() and 0xFF
+            }
+        }
+        assertEquals(n, XtreamClient.parseVodStreams(input).size)
+    }
+
     @Test fun `films - extension non sure remplacee par mp4`() {
         val raw = """[{"stream_id":1,"name":"A","container_extension":"mkv"},
                       {"stream_id":2,"name":"B","container_extension":"mp4/../../x"},

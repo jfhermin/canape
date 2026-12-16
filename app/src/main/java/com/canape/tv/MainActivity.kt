@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Text
 import com.canape.tv.ui.AppTheme
+import com.canape.tv.ui.CrashScreen
 import com.canape.tv.ui.HomeScreen
 import com.canape.tv.ui.LivePlayerScreen
 import com.canape.tv.ui.LoginScreen
@@ -21,6 +22,7 @@ import com.canape.tv.ui.VodPlayerScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(this)
         setContent { AppTheme { App() } }
     }
 }
@@ -28,6 +30,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(vm: AppViewModel = viewModel()) {
     val screen by vm.screen.collectAsStateWithLifecycle()
+    val crash by vm.crashReport.collectAsStateWithLifecycle()
+    crash?.let { report ->
+        CrashScreen(report) { vm.crashReport.value = null }
+        return
+    }
     when (val s = screen) {
         Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Chargement…")
