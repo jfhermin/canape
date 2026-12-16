@@ -57,7 +57,7 @@ import androidx.tv.material3.Text
 import com.canape.tv.AppViewModel
 import com.canape.tv.data.EpgEntry
 import com.canape.tv.data.LiveChannel
-import com.canape.tv.data.VodItem
+import com.canape.tv.data.Playable
 import kotlinx.coroutines.delay
 
 private val digitKeys = mapOf(
@@ -76,13 +76,14 @@ private val digitKeys = mapOf(
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
-    val channels = remember { vm.channels.value }
+fun LivePlayerScreen(vm: AppViewModel, channelId: Int) {
+    val channels = remember { vm.zapList(channelId) }
     if (channels.isEmpty()) {
         LaunchedEffect(Unit) { vm.backToHome() }
         return
     }
-    var index by remember { mutableIntStateOf(startIndex.coerceIn(0, channels.lastIndex)) }
+    var index by remember { mutableIntStateOf(channels.indexOfFirst { it.id == channelId }.coerceAtLeast(0)) }
+    var previous by remember { mutableIntStateOf(-1) }
     var showInfo by remember { mutableStateOf(true) }
     var infoTick by remember { mutableIntStateOf(0) }
     var showList by remember { mutableStateOf(false) }
@@ -108,13 +109,14 @@ fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
         if (digits.isEmpty()) return@LaunchedEffect
         delay(1_500)
         val target = channels.indexOfFirst { it.number == digits.toIntOrNull() }
-        if (target >= 0) index = target else toast = "Chaîne $digits introuvable"
+        if (target >= 0) goTo(target) else toast = "Chaîne $digits introuvable"
         digits = ""
     }
     LaunchedEffect(showList) { if (!showList) { withFrameNanos { }; runCatching { rootFocus.requestFocus() } } }
     BackHandler { if (showList) showList = false else vm.backToHome() }
 
-    fun zap(delta: Int) { index = (index + delta).mod(channels.size) }
+    fun goTo(i: Int) { if (i != index) { previous = index; index = i } }
+    fun zap(delta: Int) { goTo((index + delta).mod(channels.size)) }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
@@ -127,6 +129,15 @@ fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
                     Key.DirectionDown, Key.ChannelDown -> { zap(+1); true }
                     Key.DirectionCenter, Key.Enter, Key.DirectionLeft -> { showList = true; true }
                     Key.DirectionRight, Key.Info -> { showInfo = !showInfo; if (showInfo) infoTick++; true }
+                    // ⏪ : retour à la chaîne précédente (va-et-vient entre deux chaînes).
+                    Key.MediaRewind, Key.MediaPrevious -> {
+                        if (previous in channels.indices) goTo(previous) else toast = "Pas de chaîne précédente"; true
+                    }
+                    // ⏯ : favori
+                    Key.MediaPlayPause -> {
+                        vm.toggleFavorite(channel)
+                        toast = if (channel.id in vm.favorites.value) "★ Ajoutée aux favoris" else "Retirée des favoris"; true
+                    }
                     Key.Menu -> {
                         val f = vm.toggleLiveFormat()
                         toast = "Format du flux : ${if (f == "m3u8") "HLS" else "TS"}"
@@ -181,7 +192,7 @@ fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
             exit = slideOutHorizontally { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterStart),
         ) {
-            ChannelOverlay(vm, channels, index, epg) { picked -> index = picked; showList = false }
+            ChannelOverlay(vm, channels, index, epg) { picked -> goTo(picked); showList = false }
         }
     }
 }
@@ -214,7 +225,7 @@ private fun InfoBar(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>) {
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(rememberClock(), style = MaterialTheme.typography.headlineMedium)
-            Text("OK : chaînes · Menu : TS/HLS", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text("OK : chaînes · ⏪ : précédente · ⏯ : favori", color = Muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -264,12 +275,41 @@ private fun Pill(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Lecteur films : contrôles Media3 standards (lecture/pause, avance, recul). */
+/**
+ * Lecteur films, épisodes et replays : contrôles Media3 standards, reprise automatique,
+ * sauvegarde de la position toutes les 10 s et enchaînement de l'épisode suivant.
+ */
 @OptIn(UnstableApi::class)
 @Composable
-fun VodPlayerScreen(vm: AppViewModel, item: VodItem) {
+fun VodPlayerScreen(vm: AppViewModel, item: Playable) {
     val error by vm.playerManager.error.collectAsStateWithLifecycle()
-    BackHandler { vm.backToHome() }
+    val ended by vm.playerManager.ended.collectAsStateWithLifecycle()
+    var toast by remember(item.key) { mutableStateOf<String?>(null) }
+    val player = vm.playerManager.player
+
+    fun save() { if (player.duration > 0) vm.saveProgress(item, player.currentPosition, player.duration) }
+
+    LaunchedEffect(item.key) {
+        vm.resumePositionFor(item.key)?.takeIf { item.resumable && it.isResumable }?.let {
+            toast = "Reprise à ${formatDuration(it.positionMs)}"
+        }
+        while (true) { delay(10_000); save() }
+    }
+    LaunchedEffect(toast) { if (toast != null) { delay(3_000); toast = null } }
+    LaunchedEffect(ended) {
+        if (!ended) return@LaunchedEffect
+        if (item.resumable) vm.saveProgress(item, player.duration, player.duration)
+        val next = vm.nextEpisode(item)
+        if (next != null) {
+            toast = "Épisode suivant…"
+            delay(2_000)
+            vm.playEpisode(next.first, next.second)
+        } else {
+            vm.closePlayer(item)
+        }
+    }
+    BackHandler { save(); vm.closePlayer(item) }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -277,21 +317,30 @@ fun VodPlayerScreen(vm: AppViewModel, item: VodItem) {
                     useController = true
                     keepScreenOn = true
                     controllerShowTimeoutMs = 4_000
-                    player = vm.playerManager.player
+                    setShowSubtitleButton(true)
+                    this.player = player
                     requestFocus()
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
+        toast?.let { Pill(it, Modifier.align(Alignment.TopCenter).padding(top = 32.dp)) }
         error?.let {
             Column(
                 Modifier.align(Alignment.Center).clip(RoundedCornerShape(16.dp)).background(Color(0xE6151C2E)).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                item.subtitle?.let { s -> Text(s, color = Muted) }
                 Spacer(Modifier.padding(4.dp))
                 Text(it, color = Danger)
             }
         }
     }
+}
+
+fun formatDuration(ms: Long): String {
+    val total = ms / 1000
+    val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
+    return if (h > 0) "%d h %02d".format(h, m) else "%d min %02d".format(m, s)
 }

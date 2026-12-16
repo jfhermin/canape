@@ -100,6 +100,55 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
             .addPathSegment("$streamId.${if (format == "m3u8") "m3u8" else "ts"}")
             .build().toString()
 
+    fun episodeUrl(ep: Episode): String =
+        base.newBuilder()
+            .addPathSegment("series")
+            .addPathSegment(credentials.username)
+            .addPathSegment(credentials.password)
+            .addPathSegment("${ep.id}.${ep.extension}")
+            .build().toString()
+
+    /**
+     * URL de replay (catch-up) Xtream : /timeshift/user/pass/durée_min/AAAA-MM-JJ:HH-MM/id.ts
+     * L'heure de début est exprimée dans le fuseau du serveur.
+     */
+    fun replayUrl(streamId: Int, startSec: Long, endSec: Long, serverTz: String?): String {
+        val zone = serverTz?.let { runCatching { java.util.TimeZone.getTimeZone(it) }.getOrNull() }
+            ?: java.util.TimeZone.getDefault()
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.US).apply { timeZone = zone }
+        val minutes = ((endSec - startSec + 59) / 60).coerceAtLeast(1)
+        return base.newBuilder()
+            .addPathSegment("timeshift")
+            .addPathSegment(credentials.username)
+            .addPathSegment(credentials.password)
+            .addPathSegment("$minutes")
+            .addPathSegment(fmt.format(java.util.Date(startSec * 1000)))
+            .addPathSegment("$streamId.ts")
+            .build().toString()
+    }
+
+    /** Guide complet au format XMLTV, téléchargé dans un fichier (souvent volumineux). */
+    suspend fun downloadXmltv(dest: File) = withContext(Dispatchers.IO) {
+        val url = base.newBuilder().addPathSegment("xmltv.php")
+            .addQueryParameter("username", credentials.username)
+            .addQueryParameter("password", credentials.password).build()
+        try {
+            http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw XtreamException("Guide indisponible (HTTP ${resp.code})")
+                val body = resp.body ?: throw XtreamException("Guide vide")
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+        } catch (e: XtreamException) {
+            throw e
+        } catch (e: IOException) {
+            throw XtreamException("Guide injoignable")
+        }
+    }
+
+    suspend fun seriesInfo(seriesId: Int): SeriesInfo =
+        parseSeriesInfo(raw("get_series_info", "series_id" to "$seriesId"))
+
     fun vodUrl(item: VodItem): String =
         base.newBuilder()
             .addPathSegment("movie")
@@ -146,7 +195,9 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
             if (status != null && !status.equals("Active", ignoreCase = true)) {
                 throw XtreamException("Abonnement non actif ($status)")
             }
+            val tz = ((parse(raw) as? JsonObject)?.get("server_info") as? JsonObject)?.str("timezone")
             return AccountInfo(
+                serverTimezone = tz,
                 status = status,
                 expiresAt = user.str("exp_date")?.toLongOrNull(),
                 maxConnections = user.int("max_connections"),
@@ -174,6 +225,7 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 categoryId = o.str("category_id"),
                 epgChannelId = o.str("epg_channel_id"),
                 hasCatchup = o.int("tv_archive") == 1,
+                catchupDays = o.int("tv_archive_duration") ?: 0,
             )
         }.distinctBy { it.id }
 
@@ -190,6 +242,47 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
             )
         }.distinctBy { it.id }
+
+        fun parseSeries(raw: String): List<Series> = parseSeries(raw.byteInputStream())
+
+        fun parseSeries(input: InputStream): List<Series> = streamArray(input) { o ->
+            Series(
+                id = o.int("series_id") ?: return@streamArray null,
+                name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans titre" },
+                cover = webUrl(o.str("cover")),
+                categoryId = o.str("category_id"),
+                plot = o.str("plot")?.trim().orEmpty().take(600),
+                rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
+                year = (o.str("releaseDate") ?: o.str("release_date"))?.take(4)?.takeIf { it.all(Char::isDigit) },
+            )
+        }.distinctBy { it.id }
+
+        /** « episodes » est tantôt un objet {"1":[…]}, tantôt un tableau à plat selon les serveurs. */
+        fun parseSeriesInfo(raw: String): SeriesInfo {
+            val root = parse(raw) as? JsonObject ?: return SeriesInfo(emptyList())
+            val flat = when (val eps = root["episodes"]) {
+                is JsonObject -> eps.values.flatMap { (it as? JsonArray).orEmpty() }
+                is JsonArray -> eps.flatMap { if (it is JsonArray) it.toList() else listOf(it) }
+                else -> emptyList()
+            }
+            val episodes = flat.filterIsInstance<JsonObject>().mapNotNull { o ->
+                val info = o["info"] as? JsonObject
+                Episode(
+                    id = o.int("id") ?: return@mapNotNull null,
+                    season = o.int("season") ?: 1,
+                    number = o.int("episode_num") ?: 0,
+                    title = o.str("title")?.trim().orEmpty(),
+                    extension = o.str("container_extension")?.takeIf { safeExtension.matches(it) } ?: "mp4",
+                    plot = info?.str("plot")?.trim().orEmpty().take(500),
+                    durationSec = info?.int("duration_secs") ?: 0,
+                    image = webUrl(info?.str("movie_image")),
+                )
+            }.distinctBy { it.id }
+            return SeriesInfo(
+                episodes.groupBy { it.season }.toSortedMap()
+                    .map { (season, list) -> season to list.sortedBy { it.number } },
+            )
+        }
 
         fun parseShortEpg(raw: String): List<EpgEntry> {
             val listings = (parse(raw) as? JsonObject)?.get("epg_listings") as? JsonArray ?: return emptyList()

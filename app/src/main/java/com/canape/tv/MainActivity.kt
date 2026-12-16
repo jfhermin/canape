@@ -17,6 +17,7 @@ import com.canape.tv.ui.CrashScreen
 import com.canape.tv.ui.HomeScreen
 import com.canape.tv.ui.LivePlayerScreen
 import com.canape.tv.ui.LoginScreen
+import com.canape.tv.ui.SeriesDetailScreen
 import com.canape.tv.ui.VodPlayerScreen
 
 class MainActivity : ComponentActivity() {
@@ -41,7 +42,8 @@ private fun App(vm: AppViewModel = viewModel()) {
         }
         Screen.Login -> LoginScreen(vm)
         Screen.Home -> HomeScreen(vm)
-        is Screen.PlayLive -> LivePlayerScreen(vm, s.index)
+        is Screen.PlayLive -> LivePlayerScreen(vm, s.channelId)
         is Screen.PlayVod -> VodPlayerScreen(vm, s.item)
+        is Screen.SeriesDetail -> SeriesDetailScreen(vm, s.series)
     }
 }

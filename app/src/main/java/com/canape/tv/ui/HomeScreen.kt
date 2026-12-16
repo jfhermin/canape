@@ -58,6 +58,7 @@ import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.canape.tv.AppViewModel
 import com.canape.tv.FAVORITES
+import com.canape.tv.RESUME
 import com.canape.tv.R
 import com.canape.tv.Section
 import com.canape.tv.data.Category
@@ -73,7 +74,10 @@ fun HomeScreen(vm: AppViewModel) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             when (section) {
                 Section.LIVE -> LiveSection(vm)
+                Section.GUIDE -> GuideSection(vm)
                 Section.MOVIES -> MoviesSection(vm)
+                Section.SERIES -> SeriesSection(vm)
+                Section.SEARCH -> SearchSection(vm)
             }
         }
     }
@@ -89,13 +93,14 @@ private fun TopBar(vm: AppViewModel, section: Section) {
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(36.dp))
         Text("Canapé", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 10.dp, end = 28.dp))
-        Chip("TV en direct", section == Section.LIVE) { vm.section.value = Section.LIVE }
-        Chip("Films", section == Section.MOVIES) { vm.section.value = Section.MOVIES }
+            modifier = Modifier.padding(start = 10.dp, end = 20.dp))
+        Section.entries.forEach { sec ->
+            Chip(sec.label, section == sec) { vm.section.value = sec }
+        }
         Spacer(Modifier.weight(1f))
-        Chip(if (loading) "Actualisation…" else "Actualiser", false) { vm.refresh() }
+        Chip(if (loading) "…" else "↻", false) { vm.refresh() }
         Chip(
-            if (confirmLogout) "Confirmer ?" else "Déconnexion", false,
+            if (confirmLogout) "Se déconnecter ?" else "⏻", false,
             Modifier.onFocusChanged { if (!it.isFocused) confirmLogout = false },
         ) { if (confirmLogout) vm.logout() else confirmLogout = true }
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 20.dp)) {
@@ -122,7 +127,7 @@ private fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier,
             focusedContentColor = OnAccent,
         ),
     ) {
-        Text(text, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+        Text(text, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
     }
 }
 
@@ -131,7 +136,8 @@ private fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier,
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CategoryColumn(
-    title: String, cats: List<Category>, selected: String?, showFavorites: Boolean = false, onSelect: (String?) -> Unit,
+    title: String, cats: List<Category>, selected: String?, showFavorites: Boolean = false,
+    showResume: Boolean = false, onSelect: (String?) -> Unit,
 ) {
     val focus = LocalFocusManager.current
     Column(Modifier.width(230.dp).fillMaxHeight()) {
@@ -141,6 +147,11 @@ private fun CategoryColumn(
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            if (showResume) item(key = "resume") {
+                CategoryRow("▶  Reprendre", selected == RESUME, { onSelect(RESUME) }, Modifier) {
+                    focus.moveFocus(FocusDirection.Right)
+                }
+            }
             if (showFavorites) item(key = "fav") {
                 CategoryRow("★  Favoris", selected == FAVORITES, { onSelect(FAVORITES) }, Modifier) {
                     focus.moveFocus(FocusDirection.Right)
@@ -318,43 +329,83 @@ private fun RowScope.MoviesSection(vm: AppViewModel) {
     val sel by vm.selectedVodCategory.collectAsStateWithLifecycle()
     val items by vm.vod.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
+    val progress by vm.progress.collectAsStateWithLifecycle()
+    val byKey = remember(progress) { progress.associateBy { it.key } }
 
-    CategoryColumn("Catégories", cats, sel) { vm.selectedVodCategory.value = it }
+    CategoryColumn("Catégories", cats, sel, showResume = progress.any { it.key.startsWith("movie:") && it.isResumable }) {
+        vm.selectedVodCategory.value = it
+    }
+    PosterGrid(
+        title = if (items.isEmpty()) "Films" else "${items.size} films",
+        empty = if (loading) "Chargement des films…" else "Aucun film dans cette catégorie",
+        items = items.map { PosterData(it.id, it.name, it.poster, it.rating?.let { r -> "★ $r" }, byKey["movie:${it.id}"]?.fraction) },
+    ) { id -> items.firstOrNull { it.id == id }?.let(vm::openVod) }
+}
 
+@Composable
+private fun RowScope.SeriesSection(vm: AppViewModel) {
+    val cats by vm.seriesCategories.collectAsStateWithLifecycle()
+    val sel by vm.selectedSeriesCategory.collectAsStateWithLifecycle()
+    val items by vm.series.collectAsStateWithLifecycle()
+    val loading by vm.loading.collectAsStateWithLifecycle()
+    val progress by vm.progress.collectAsStateWithLifecycle()
+
+    CategoryColumn("Catégories", cats, sel, showResume = progress.any { it.seriesId != null }) {
+        vm.selectedSeriesCategory.value = it
+    }
+    PosterGrid(
+        title = if (items.isEmpty()) "Séries" else "${items.size} séries",
+        empty = if (loading) "Chargement des séries…" else "Aucune série dans cette catégorie",
+        items = items.map { PosterData(it.id, it.name, it.cover, listOfNotNull(it.year, it.rating?.let { r -> "★ $r" }).joinToString("  ").ifEmpty { null }, null) },
+    ) { id -> items.firstOrNull { it.id == id }?.let(vm::openSeries) }
+}
+
+data class PosterData(val id: Int, val name: String, val image: String?, val caption: String?, val progress: Float?)
+
+@Composable
+fun RowScope.PosterGrid(title: String, empty: String, items: List<PosterData>, onClick: (Int) -> Unit) {
     Column(Modifier.weight(1f).fillMaxHeight()) {
-        SectionTitle(if (items.isEmpty()) "Films" else "${items.size} films")
+        SectionTitle(title)
         if (items.isEmpty()) {
-            CenteredMessage(if (loading) "Chargement des films…" else "Aucun film dans cette catégorie")
+            CenteredMessage(empty)
         } else LazyVerticalGrid(
-            columns = GridCells.Adaptive(160.dp),
+            columns = GridCells.Adaptive(150.dp),
             contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            gridItems(items, key = { it.id }) { item ->
-                Column {
-                    Card(
-                        onClick = { vm.openVod(item) },
-                        shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
-                        border = CardDefaults.border(
-                            focusedBorder = androidx.tv.material3.Border(
-                                androidx.compose.foundation.BorderStroke(3.dp, Accent), shape = RoundedCornerShape(12.dp),
-                            ),
-                        ),
-                    ) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(PanelHigh), contentAlignment = Alignment.Center) {
-                            Text(item.name, color = Muted, maxLines = 4, modifier = Modifier.padding(8.dp))
-                            if (item.poster != null) {
-                                AsyncImage(model = item.poster, contentDescription = item.name,
-                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            }
-                        }
+            gridItems(items, key = { it.id }) { item -> PosterCard(item) { onClick(item.id) } }
+        }
+    }
+}
+
+@Composable
+fun PosterCard(item: PosterData, onClick: () -> Unit) {
+    Column {
+        Card(
+            onClick = onClick,
+            shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
+            border = CardDefaults.border(
+                focusedBorder = androidx.tv.material3.Border(
+                    androidx.compose.foundation.BorderStroke(3.dp, Accent), shape = RoundedCornerShape(12.dp),
+                ),
+            ),
+        ) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(PanelHigh), contentAlignment = Alignment.Center) {
+                Text(item.name, color = Muted, maxLines = 4, modifier = Modifier.padding(8.dp))
+                if (item.image != null) {
+                    AsyncImage(model = item.image, contentDescription = item.name,
+                        contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                item.progress?.takeIf { it > 0.01f }?.let { p ->
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color(0x99000000))) {
+                        Box(Modifier.fillMaxWidth(p).height(5.dp).background(Accent))
                     }
-                    Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
-                    item.rating?.let { Text("★ $it", color = Accent, style = MaterialTheme.typography.labelSmall) }
                 }
             }
         }
+        Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+        item.caption?.let { Text(it, color = Accent, style = MaterialTheme.typography.labelSmall) }
     }
 }

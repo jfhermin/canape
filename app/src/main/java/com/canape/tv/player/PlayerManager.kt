@@ -33,13 +33,17 @@ class PlayerManager(context: Context, http: OkHttpClient) {
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering
 
+    private val _ended = MutableStateFlow(false)
+    /** Fin d'un film ou d'un épisode (sert à enchaîner l'épisode suivant). */
+    val ended: StateFlow<Boolean> = _ended
+
     val player: ExoPlayer
     private val handler = Handler(Looper.getMainLooper())
     private var retries = 0
     private var currentUrl: String? = null
 
     init {
-        val dataSource = OkHttpDataSource.Factory(http).setUserAgent("Canape/0.2 (Android TV)")
+        val dataSource = OkHttpDataSource.Factory(http).setUserAgent("Canape/0.4 (Android TV)")
 
         // TS : démarre sur la première image disponible plutôt que d'attendre une image clé.
         val extractors = DefaultExtractorsFactory()
@@ -64,6 +68,7 @@ class PlayerManager(context: Context, http: OkHttpClient) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 _buffering.value = state == Player.STATE_BUFFERING
+                _ended.value = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY) { _error.value = null; retries = 0 }
             }
 
@@ -95,6 +100,7 @@ class PlayerManager(context: Context, http: OkHttpClient) {
 
     fun play(url: String) {
         _error.value = null
+        _ended.value = false
         retries = 0
         currentUrl = url
         handler.removeCallbacksAndMessages(null)

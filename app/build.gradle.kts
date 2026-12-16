@@ -14,8 +14,8 @@ android {
         applicationId = "com.canape.tv"
         minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.4.0"
     }
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
@@ -83,5 +83,6 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.sf.kxml:kxml2:2.3.0") // XmlPullParser hors Android
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

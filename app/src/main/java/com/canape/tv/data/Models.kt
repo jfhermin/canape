@@ -7,6 +7,7 @@ data class AccountInfo(
     val expiresAt: Long?,          // secondes epoch, null = illimité
     val maxConnections: Int?,
     val allowedFormats: List<String>,
+    val serverTimezone: String? = null, // ex. « Europe/Paris », pour les URL de replay
 )
 
 data class Category(val id: String, val name: String)
@@ -19,6 +20,7 @@ data class LiveChannel(
     val categoryId: String?,
     val epgChannelId: String?,
     val hasCatchup: Boolean,
+    val catchupDays: Int = 0,
 )
 
 data class EpgEntry(
@@ -39,3 +41,56 @@ data class VodItem(
     val extension: String,
     val rating: String?,
 )
+
+data class Series(
+    val id: Int,
+    val name: String,
+    val cover: String?,
+    val categoryId: String?,
+    val plot: String,
+    val rating: String?,
+    val year: String?,
+)
+
+data class Episode(
+    val id: Int,
+    val season: Int,
+    val number: Int,
+    val title: String,
+    val extension: String,
+    val plot: String,
+    val durationSec: Int,
+    val image: String?,
+)
+
+/** Saisons triées, chacune avec ses épisodes triés. */
+data class SeriesInfo(val seasons: List<Pair<Int, List<Episode>>>) {
+    val allEpisodes: List<Episode> get() = seasons.flatMap { it.second }
+}
+
+/** Ce que lit le lecteur de films : un film, un épisode ou un replay. */
+data class Playable(
+    val key: String,          // « movie:12 », « episode:345 », « replay:… »
+    val title: String,
+    val subtitle: String?,
+    val poster: String?,
+    val url: String,
+    val resumable: Boolean,
+    val seriesId: Int? = null,
+)
+
+/** Position de lecture mémorisée pour « Reprendre ». */
+data class WatchProgress(
+    val key: String,
+    val title: String,
+    val subtitle: String?,
+    val poster: String?,
+    val positionMs: Long,
+    val durationMs: Long,
+    val updatedAt: Long,
+    val seriesId: Int? = null,
+) {
+    val fraction: Float get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+    /** Ni à peine commencé, ni presque fini. */
+    val isResumable: Boolean get() = positionMs > 60_000 && fraction < 0.93f
+}
