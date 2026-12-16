@@ -3,6 +3,7 @@ package com.canape.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,7 @@ fun CanapeListItem(
     headline: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     supporting: (@Composable () -> Unit)? = null,
-    leading: (@Composable () -> Unit)? = null,
+    leading: (@Composable BoxScope.() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     ListItem(
