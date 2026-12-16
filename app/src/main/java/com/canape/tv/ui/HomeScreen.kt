@@ -327,14 +327,16 @@ private fun ChannelList(
 private fun InfoPanel(vm: AppViewModel, channel: LiveChannel?, epg: Map<Int, List<EpgEntry>>) {
     val now = System.currentTimeMillis() / 1000
     val global by vm.global.collectAsStateWithLifecycle()
+    val premium by vm.premium.collectAsStateWithLifecycle()
+    val showPreview = global.previewOnHover && premium
     Column(
         Modifier.width(300.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Panel).padding(22.dp),
     ) {
         if (channel == null) {
             CenteredMessage("Choisissez une chaîne", "Son programme s'affiche ici.")
         } else {
-            if (global.previewOnHover) PreviewBox(vm, channel)
-            ChannelDetails(channel, epg, now, compact = global.previewOnHover)
+            if (showPreview) PreviewBox(vm, channel)
+            ChannelDetails(channel, epg, now, compact = showPreview)
         }
     }
 }

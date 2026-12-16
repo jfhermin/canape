@@ -34,7 +34,7 @@ jobs:
           CANAPE_KEYSTORE_PASSWORD: ${{ secrets.CANAPE_KEYSTORE_PASSWORD }}
           CANAPE_KEY_ALIAS: ${{ secrets.CANAPE_KEY_ALIAS }}
           CANAPE_KEY_PASSWORD: ${{ secrets.CANAPE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+        run: ./gradlew --no-daemon testDirectDebugUnitTest lintDirectRelease lintAmazonRelease lintPlayRelease assembleDirectRelease assembleAmazonRelease bundlePlayRelease
 
       # Publie l'APK en « release » du dépôt privé : Claude la recopie ensuite
       # dans le dépôt public canape-apk (APK seul, sans code).
@@ -43,15 +43,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/*.apk canape.apk
+          cp app/build/outputs/apk/direct/release/*.apk canape.apk
+          cp app/build/outputs/apk/amazon/release/*.apk canape-amazon.apk
+          cp app/build/outputs/bundle/playRelease/*.aab canape-play.aab
+          cp app/build/outputs/mapping/directRelease/mapping.txt mapping.txt
+          cp app/build/outputs/mapping/amazonRelease/mapping.txt mapping-amazon.txt
+          cp app/build/outputs/mapping/playRelease/mapping.txt mapping-play.txt
           TAG="build-${{ github.run_number }}"
-          cp app/build/outputs/mapping/release/mapping.txt mapping.txt
-          gh release create "$TAG" canape.apk mapping.txt --title "Canapé $TAG" --notes "APK signé" --repo "${{ github.repository }}"
+          gh release create "$TAG" canape.apk canape-amazon.apk canape-play.aab mapping.txt mapping-amazon.txt mapping-play.txt --title "Canapé $TAG" --notes "APK signé" --repo "${{ github.repository }}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Canape-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/direct/release/*.apk
 
       - uses: actions/upload-artifact@v4
         if: always()

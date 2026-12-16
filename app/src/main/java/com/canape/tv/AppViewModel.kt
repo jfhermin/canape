@@ -25,6 +25,7 @@ import com.canape.tv.data.WatchProgress
 import com.canape.tv.data.XmltvParser
 import com.canape.tv.data.XtreamClient
 import com.canape.tv.player.PlayerManager
+import com.canape.tv.premium.createBilling
 import com.canape.tv.remote.WebRemote
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +109,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val account = MutableStateFlow<AccountInfo?>(null)
     /** Message bref affiché par-dessus l'écran (rappel posé, minuterie…). */
     val toast = MutableStateFlow<String?>(null)
+
+    // ---------------- Premium
+    val billing = createBilling(app) { toast.value = it }
+    val premium: StateFlow<Boolean> = billing.premium
+    /** Fonction Premium demandée sans Premium : affiche la fenêtre d'achat. */
+    val premiumPrompt = MutableStateFlow<String?>(null)
+
+    /** Exécute [action] si Premium est débloqué, sinon propose l'achat. */
+    fun requirePremium(feature: String, action: () -> Unit) {
+        if (premium.value) action() else premiumPrompt.value = feature
+    }
+
+    fun buyPremium(activity: android.app.Activity) { premiumPrompt.value = null; billing.buy(activity) }
 
     /** Erreur ayant fermé l'app la dernière fois, affichée une fois au démarrage. */
     val crashReport = MutableStateFlow<String?>(null)
@@ -208,8 +222,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val failedChannels: StateFlow<Map<Int, Long>> = combine(prefs, prefs) { p, _ -> p.failedChannels }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-    val hasForYou: StateFlow<Boolean> = combine(prefs, prefs) { p, _ ->
-        Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).isNotEmpty()
+    val hasForYou: StateFlow<Boolean> = combine(prefs, premium) { p, prem ->
+        prem && Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).isNotEmpty()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun toggleFavorite(channel: LiveChannel) = updatePrefs { p ->
@@ -298,6 +312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleReminder(ch: LiveChannel, e: EpgEntry) {
         val exists = hasReminder(ch, e)
+        if (!exists && !premium.value) { premiumPrompt.value = "Les rappels"; return }
         updatePrefs { p ->
             p.copy(reminders = if (exists) p.reminders.filterNot { it.channelId == ch.id && it.start == e.start }
             else p.reminders + Reminder(ch.id, ch.name, e.title, e.start, e.end))
@@ -316,6 +331,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val sleepAt = MutableStateFlow<Long?>(null)
 
     fun setSleepTimer(minutes: Int?) {
+        if (minutes != null && !premium.value) { premiumPrompt.value = "La minuterie de veille"; return }
         sleepAt.value = minutes?.let { System.currentTimeMillis() + it * 60_000L }
         toast.value = if (minutes == null) "Minuterie désactivée" else "Arrêt de la lecture dans $minutes min"
     }
@@ -344,7 +360,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val creds = active?.let(store::credentials)
             crashReport.value = CrashReporter.takeReport(getApplication(), listOfNotNull(creds?.password, creds?.username))
             if (active == null || creds == null) screen.value = Screen.Login() else activate(active, creds)
-            if (global.value.webRemote) startWebRemote()
+            if (global.value.webRemote && premium.value) startWebRemote()
+            billing.refresh()
         }
         // Boucle légère : rappels et minuterie.
         viewModelScope.launch {
@@ -441,7 +458,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { activate(p, creds) }
     }
 
-    fun startAddingPlaylist() { loginError.value = null; screen.value = Screen.Login(adding = true) }
+    fun startAddingPlaylist() {
+        if (profiles.value.isNotEmpty() && !premium.value) { premiumPrompt.value = "Plusieurs playlists"; return }
+        loginError.value = null; screen.value = Screen.Login(adding = true) }
 
     fun cancelLogin() { if (client != null) screen.value = Screen.Home }
 
@@ -621,7 +640,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Aperçu dans le panneau d'infos : même lecteur, donc aucune connexion supplémentaire. */
     fun preview(channel: LiveChannel) {
         val c = client ?: return
-        if (!global.value.previewOnHover) return
+        if (!global.value.previewOnHover || !premium.value) return
         currentLiveId = channel.id
         playerManager.play(c.liveUrl(channel.id, prefs.value.liveFormat))
     }
@@ -780,6 +799,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setWebRemote(on: Boolean) {
+        if (on && !premium.value) { premiumPrompt.value = "La télécommande sur le téléphone"; return }
         updateGlobal { it.copy(webRemote = on) }
         if (on) startWebRemote() else { webRemote?.stop(); webRemote = null; webRemoteInfo.value = null }
     }

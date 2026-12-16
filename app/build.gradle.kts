@@ -15,8 +15,8 @@ android {
         applicationId = "com.canape.tv"
         minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
     }
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
@@ -36,6 +36,17 @@ android {
                 keyPassword = env("CANAPE_KEY_PASSWORD") ?: signingProps.getProperty("keyPassword")
             }
         }
+    }
+
+    // Trois versions de la même app :
+    //  direct : APK installé avec Downloader, tout débloqué (version personnelle de Jeff)
+    //  amazon : Amazon Appstore (Fire TV), achat Premium par Amazon
+    //  play   : Google Play (Android TV), achat Premium par Google
+    flavorDimensions += "store"
+    productFlavors {
+        create("direct") { dimension = "store" }
+        create("amazon") { dimension = "store" }
+        create("play") { dimension = "store" }
     }
 
     buildTypes {
@@ -83,6 +94,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
     implementation("org.nanohttpd:nanohttpd:2.3.1")     // télécommande web (réseau local)
+    "amazonImplementation"("com.amazon.device:amazon-appstore-sdk:3.0.9")   // achat intégré Amazon
+    "playImplementation"("com.android.billingclient:billing-ktx:7.1.1")    // achat intégré Google Play
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("net.sf.kxml:kxml2:2.3.0") // XmlPullParser hors Android

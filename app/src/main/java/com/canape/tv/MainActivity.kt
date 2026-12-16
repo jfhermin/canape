@@ -10,11 +10,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.viewModels
 import androidx.tv.material3.Text
 import com.canape.tv.ui.ActionDialog
 import com.canape.tv.ui.AppTheme
 import com.canape.tv.ui.PinDialog
+import com.canape.tv.ui.PremiumDialog
 import com.canape.tv.ui.ToastHost
 import com.canape.tv.ui.hhmm
 import com.canape.tv.ui.CrashScreen
@@ -25,15 +26,23 @@ import com.canape.tv.ui.SeriesDetailScreen
 import com.canape.tv.ui.VodPlayerScreen
 
 class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
-        setContent { AppTheme { App() } }
+        setContent { AppTheme { App(vm) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Achats faits ailleurs, remboursements : on relit l'état Premium à chaque retour.
+        vm.billing.refresh()
     }
 }
 
 @Composable
-private fun App(vm: AppViewModel = viewModel()) {
+private fun App(vm: AppViewModel) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     val crash by vm.crashReport.collectAsStateWithLifecycle()
     crash?.let { report ->
@@ -43,6 +52,7 @@ private fun App(vm: AppViewModel = viewModel()) {
     val toast by vm.toast.collectAsStateWithLifecycle()
     val pinRequest by vm.pinRequest.collectAsStateWithLifecycle()
     val reminder by vm.reminderAlert.collectAsStateWithLifecycle()
+    val premiumPrompt by vm.premiumPrompt.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         when (val s = screen) {
             Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -59,6 +69,7 @@ private fun App(vm: AppViewModel = viewModel()) {
     if (pinRequest != null) {
         PinDialog("Code parental", onSubmit = vm::checkPin, onDismiss = { vm.pinRequest.value = null })
     }
+    premiumPrompt?.let { feature -> PremiumDialog(vm, feature) { vm.premiumPrompt.value = null } }
     reminder?.let { r ->
         ActionDialog(
             title = "🔔 ${r.title}",

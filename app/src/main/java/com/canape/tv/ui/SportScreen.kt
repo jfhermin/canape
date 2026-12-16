@@ -1,5 +1,6 @@
 package com.canape.tv.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -9,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,6 +27,13 @@ fun RowScope.SportSection(vm: AppViewModel) {
     val status by vm.guideStatus.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val reminders = remember(prefs.reminders) { prefs.reminders.map { "${it.channelId}@${it.start}" }.toSet() }
+    val premium by vm.premium.collectAsStateWithLifecycle()
+    if (!premium) {
+        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            PremiumCard(vm, "L'onglet Sport")
+        }
+        return
+    }
     val now = System.currentTimeMillis() / 1000
     val live = sport.filter { it.second.start <= now }
     val next = sport.filter { it.second.start > now }

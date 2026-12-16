@@ -36,6 +36,9 @@ fun RowScope.SettingsSection(vm: AppViewModel) {
     val remote by vm.webRemoteInfo.collectAsStateWithLifecycle()
     val sleepAt by vm.sleepAt.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
+    val premium by vm.premium.collectAsStateWithLifecycle()
+    val price by vm.billing.price.collectAsStateWithLifecycle()
+    val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
 
     var confirmDelete by remember { mutableStateOf(false) }
     // Création du code : saisie puis confirmation.
@@ -46,6 +49,23 @@ fun RowScope.SettingsSection(vm: AppViewModel) {
     }
 
     LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            val store = vm.billing.storeName
+            Group(
+                "✦ Canapé Premium",
+                when {
+                    store == null -> "Version personnelle : tout est débloqué."
+                    premium -> "Premium est actif sur ce compte $store. Merci !"
+                    else -> "Achat unique à vie" + (price?.let { " ($it)" } ?: "") + " : " +
+                        PREMIUM_FEATURES.joinToString(", ") { it.substringBefore(" :").lowercase() } + "."
+                },
+            ) {
+                if (store != null && !premium) TvButton("Débloquer Premium" + (price?.let { " · $it" } ?: "")) {
+                    activity?.let(vm::buyPremium)
+                }
+                if (store != null) TvButton("Restaurer mon achat") { vm.billing.restore() }
+            }
+        }
         item {
             Group("Playlists", "Chaque playlist garde ses favoris, catégories, rappels et reprises.") {
                 profiles.forEach { p ->
