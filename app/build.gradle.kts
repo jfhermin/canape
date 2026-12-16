@@ -10,20 +10,23 @@ android {
 
     defaultConfig {
         applicationId = "com.canape.tv"
-        minSdk = 22          // Fire OS 5 et plus
+        minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
+    // Signature : la clé n'est JAMAIS dans le dépôt. Elle vient des variables
+    // d'environnement (secrets GitHub) ; sans elles, la clé de debug locale est utilisée.
+    val ksFile = System.getenv("CANAPE_KEYSTORE")?.let { file(it) }
     signingConfigs {
-        // Clé de debug fixe, versionnée : permet d'installer chaque nouvel APK
-        // par-dessus l'ancien sans perdre les réglages. Ce n'est pas un secret.
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (ksFile != null && ksFile.exists()) {
+            create("release") {
+                storeFile = ksFile
+                storePassword = System.getenv("CANAPE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CANAPE_KEY_ALIAS")
+                keyPassword = System.getenv("CANAPE_KEY_PASSWORD")
+            }
         }
     }
 
@@ -32,7 +35,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -41,6 +44,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
 }
 
 dependencies {
@@ -67,4 +74,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

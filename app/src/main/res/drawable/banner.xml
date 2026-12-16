@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bannière 320x180 affichée dans le lanceur Fire TV -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="320dp" android:height="180dp"
-    android:viewportWidth="320" android:viewportHeight="180">
-    <path android:fillColor="#FF101826" android:pathData="M0,0h320v180h-320z" />
-    <path android:fillColor="#FF2F7BFF" android:pathData="M0,150h320v30h-320z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M135,50 L135,130 L200,90 Z" />
-</vector>
+<!-- Bannière 320x180 du lanceur Fire TV : fond nuit, logo canapé, bande orange -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#FF1A2238" android:endColor="#FF0B1020" />
+        </shape>
+    </item>
+    <item android:gravity="bottom" android:height="10dp">
+        <shape android:shape="rectangle"><solid android:color="#FFFF8A3D" /></shape>
+    </item>
+    <item android:drawable="@drawable/ic_logo" android:gravity="center" android:width="120dp" android:height="120dp" />
+</layer-list>

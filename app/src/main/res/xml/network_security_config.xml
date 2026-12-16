@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Les serveurs Xtream sont presque tous en http : le clair est permis, mais seuls
+     les certificats système sont reconnus en https (pas de certificats ajoutés par l'utilisateur). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

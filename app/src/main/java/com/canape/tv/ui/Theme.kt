@@ -4,25 +4,65 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-val Accent = Color(0xFF2F7BFF)
-val Background = Color(0xFF0B1220)
-val Panel = Color(0xFF111A2B)
-val Muted = Color(0xFF93A1B8)
+// Palette « soirée canapé » : nuit bleutée + orange chaleureux.
+val Accent = Color(0xFFFF8A3D)
+val AccentSoft = Color(0x33FF8A3D)
+val OnAccent = Color(0xFF1A0F06)
+val Night = Color(0xFF0B1020)
+val NightTop = Color(0xFF151D33)
+val Panel = Color(0xFF151C2E)
+val PanelHigh = Color(0xFF1E2740)
+val TextMain = Color(0xFFF2F4F8)
+val Muted = Color(0xFF9AA4B8)
+val Danger = Color(0xFFFF6B6B)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Accent,
-            background = Background,
+            onPrimary = OnAccent,
+            background = Night,
+            onBackground = TextMain,
             surface = Panel,
+            onSurface = TextMain,
+            surfaceVariant = PanelHigh,
+            onSurfaceVariant = Muted,
         ),
     ) {
-        Box(Modifier.fillMaxSize().background(Background)) { content() }
+        // Sans cela, le texte TV serait noir par défaut hors d'un Surface.
+        CompositionLocalProvider(LocalContentColor provides TextMain) {
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NightTop, Night)))) {
+                content()
+            }
+        }
     }
+}
+
+private val timeFormat = SimpleDateFormat("HH:mm", Locale.FRANCE)
+private val dateFormat = SimpleDateFormat("d MMM yyyy", Locale.FRANCE)
+fun hhmm(sec: Long): String = timeFormat.format(Date(sec * 1000))
+fun dayDate(sec: Long): String = dateFormat.format(Date(sec * 1000))
+
+/** Heure actuelle, rafraîchie toutes les 15 s. */
+@Composable
+fun rememberClock(): String {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) { delay(15_000); value = System.currentTimeMillis() }
+    }
+    return timeFormat.format(Date(now))
 }

@@ -1,14 +1,27 @@
 package com.canape.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,10 +29,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -27,17 +43,38 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.canape.tv.AppViewModel
+import com.canape.tv.data.EpgEntry
+import com.canape.tv.data.LiveChannel
 import com.canape.tv.data.VodItem
 import kotlinx.coroutines.delay
 
-/** Lecteur direct : ▲/▼ ou CH+/CH- pour zapper, OK pour les infos, Menu pour basculer TS/HLS. */
+private val digitKeys = mapOf(
+    Key.Zero to 0, Key.One to 1, Key.Two to 2, Key.Three to 3, Key.Four to 4,
+    Key.Five to 5, Key.Six to 6, Key.Seven to 7, Key.Eight to 8, Key.Nine to 9,
+    Key.NumPad0 to 0, Key.NumPad1 to 1, Key.NumPad2 to 2, Key.NumPad3 to 3, Key.NumPad4 to 4,
+    Key.NumPad5 to 5, Key.NumPad6 to 6, Key.NumPad7 to 7, Key.NumPad8 to 8, Key.NumPad9 to 9,
+)
+
+/**
+ * Lecteur direct.
+ *  ▲ / ▼ (ou CH+ / CH−) : chaîne précédente / suivante, avec bandeau d'infos
+ *  OK ou ◀ : liste des chaînes par-dessus l'image
+ *  Menu : bascule TS / HLS        Chiffres : aller au numéro de chaîne
+ *  Retour : ferme la liste, sinon revient à l'accueil
+ */
+@OptIn(UnstableApi::class)
 @Composable
 fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
     val channels = remember { vm.channels.value }
@@ -48,40 +85,51 @@ fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, channels.lastIndex)) }
     var showInfo by remember { mutableStateOf(true) }
     var infoTick by remember { mutableIntStateOf(0) }
+    var showList by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var digits by remember { mutableStateOf("") }
     val epg by vm.epg.collectAsStateWithLifecycle()
     val error by vm.playerManager.error.collectAsStateWithLifecycle()
     val buffering by vm.playerManager.buffering.collectAsStateWithLifecycle()
-    val focus = remember { FocusRequester() }
+    val rootFocus = remember { FocusRequester() }
     val channel = channels[index]
 
     LaunchedEffect(index) {
         vm.playLive(channel)
         vm.requestEpg(channel)
-        // Pré-charge le guide des voisines pour un bandeau instantané au zapping.
+        // Pré-charge le guide des voisines : bandeau instantané au zapping suivant.
         channels.getOrNull(index + 1)?.let(vm::requestEpg)
         channels.getOrNull(index - 1)?.let(vm::requestEpg)
         showInfo = true; infoTick++
     }
-    LaunchedEffect(infoTick) { delay(4_000); showInfo = false }
-    LaunchedEffect(toast) { if (toast != null) { delay(2_000); toast = null } }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler { vm.backToHome() }
+    LaunchedEffect(infoTick) { delay(5_000); showInfo = false }
+    LaunchedEffect(toast) { if (toast != null) { delay(2_500); toast = null } }
+    LaunchedEffect(digits) {
+        if (digits.isEmpty()) return@LaunchedEffect
+        delay(1_500)
+        val target = channels.indexOfFirst { it.number == digits.toIntOrNull() }
+        if (target >= 0) index = target else toast = "Chaîne $digits introuvable"
+        digits = ""
+    }
+    LaunchedEffect(showList) { if (!showList) { withFrameNanos { }; runCatching { rootFocus.requestFocus() } } }
+    BackHandler { if (showList) showList = false else vm.backToHome() }
 
     fun zap(delta: Int) { index = (index + delta).mod(channels.size) }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .focusRequester(focus).focusable()
+            .focusRequester(rootFocus).focusable()
             .onKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (ev.type != KeyEventType.KeyDown || showList) return@onKeyEvent false
+                digitKeys[ev.key]?.let { d -> if (digits.length < 5) digits += d; return@onKeyEvent true }
                 when (ev.key) {
                     Key.DirectionUp, Key.ChannelUp -> { zap(-1); true }
                     Key.DirectionDown, Key.ChannelDown -> { zap(+1); true }
-                    Key.DirectionCenter, Key.Enter -> { showInfo = !showInfo; if (showInfo) infoTick++; true }
+                    Key.DirectionCenter, Key.Enter, Key.DirectionLeft -> { showList = true; true }
+                    Key.DirectionRight, Key.Info -> { showInfo = !showInfo; if (showInfo) infoTick++; true }
                     Key.Menu -> {
                         val f = vm.toggleLiveFormat()
-                        toast = "Format du flux : ${f.uppercase()}"
+                        toast = "Format du flux : ${if (f == "m3u8") "HLS" else "TS"}"
                         vm.playLive(channel); true
                     }
                     else -> false
@@ -94,42 +142,130 @@ fun LivePlayerScreen(vm: AppViewModel, startIndex: Int) {
                     useController = false
                     isFocusable = false
                     keepScreenOn = true
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     player = vm.playerManager.player
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (buffering) Text("Chargement…", modifier = Modifier.align(Alignment.Center))
-        error?.let {
-            Text("$it\nAppuyez sur Menu pour essayer l'autre format (TS/HLS).",
-                color = Color(0xFFFF6B6B), modifier = Modifier.align(Alignment.Center))
+        if (buffering && error == null) {
+            Pill("Chargement…", Modifier.align(Alignment.Center))
         }
-        toast?.let { Text(it, modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)) }
-
-        if (showInfo) {
-            val now = System.currentTimeMillis() / 1000
-            val list = epg[channel.id].orEmpty().filter { it.end > now }
+        error?.let {
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                    .padding(horizontal = 48.dp, vertical = 32.dp),
+                Modifier.align(Alignment.Center).clip(RoundedCornerShape(16.dp)).background(Color(0xE6151C2E)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("${channel.number}  ${channel.name}", style = MaterialTheme.typography.headlineSmall)
-                list.getOrNull(0)?.let { cur ->
-                    Text("${hhmm(cur.start)}–${hhmm(cur.end)}  ${cur.title}", style = MaterialTheme.typography.titleMedium)
-                    Box(Modifier.padding(vertical = 6.dp).fillMaxWidth(0.5f).height(4.dp).background(Color(0x33FFFFFF))) {
-                        Box(Modifier.fillMaxWidth(cur.progress(now)).height(4.dp).background(Accent))
-                    }
-                    if (cur.description.isNotBlank()) Text(cur.description, maxLines = 2, color = Muted)
-                }
-                list.getOrNull(1)?.let { ProgramLine("Ensuite", it) }
+                Text(it, color = Danger, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                Text("Menu : essayer l'autre format · ▲▼ : autre chaîne", color = Muted, modifier = Modifier.padding(top = 8.dp))
             }
+        }
+        if (digits.isNotEmpty()) {
+            Text(digits, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(40.dp))
+        }
+        toast?.let { Pill(it, Modifier.align(Alignment.TopCenter).padding(top = 32.dp)) }
+
+        AnimatedVisibility(
+            visible = showInfo && !showList,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            InfoBar(channel, epg)
+        }
+
+        AnimatedVisibility(
+            visible = showList,
+            enter = slideInHorizontally { -it } + fadeIn(),
+            exit = slideOutHorizontally { -it } + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) {
+            ChannelOverlay(vm, channels, index, epg) { picked -> index = picked; showList = false }
         }
     }
 }
 
+@Composable
+private fun InfoBar(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>) {
+    val now = System.currentTimeMillis() / 1000
+    val list = epg[channel.id].orEmpty().filter { it.end > now }
+    Row(
+        Modifier.fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0080B14))))
+            .padding(start = 48.dp, end = 48.dp, top = 64.dp, bottom = 36.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ChannelLogo(channel.logo, channel.name, 120.dp, 72.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 24.dp)) {
+            Text("${if (channel.number > 0) "${channel.number}  " else ""}${channel.name}",
+                style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val cur = list.firstOrNull()
+            if (cur == null) {
+                Text("Pas de guide pour cette chaîne", color = Muted)
+            } else {
+                Text("${hhmm(cur.start)} – ${hhmm(cur.end)}   ${cur.title}", style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                ProgressLine(cur.progress(now), Modifier.padding(vertical = 8.dp).width(420.dp))
+                list.getOrNull(1)?.let {
+                    Text("Ensuite  ${hhmm(it.start)}  ${it.title}", color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(rememberClock(), style = MaterialTheme.typography.headlineMedium)
+            Text("OK : chaînes · Menu : TS/HLS", color = Muted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun ChannelOverlay(
+    vm: AppViewModel,
+    channels: List<LiveChannel>,
+    current: Int,
+    epg: Map<Int, List<EpgEntry>>,
+    onPick: (Int) -> Unit,
+) {
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 4).coerceAtLeast(0))
+    val currentReq = remember { FocusRequester() }
+    val now = System.currentTimeMillis() / 1000
+    LaunchedEffect(Unit) { withFrameNanos { }; runCatching { currentReq.requestFocus() } }
+
+    LazyColumn(
+        state = state,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.width(460.dp).fillMaxHeight()
+            .background(Brush.horizontalGradient(listOf(Color(0xF2080B14), Color(0xCC080B14))))
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+    ) {
+        itemsIndexed(channels, key = { _, ch -> ch.id }) { i, ch ->
+            val prog = epg[ch.id]?.firstOrNull { now in it.start until it.end }
+            CanapeListItem(
+                selected = i == current,
+                onClick = { onPick(i) },
+                modifier = (if (i == current) Modifier.focusRequester(currentReq) else Modifier)
+                    .onFocusChanged { if (it.isFocused) vm.requestEpg(ch) },
+                leading = { ChannelLogo(ch.logo, ch.name, 56.dp, 34.dp) },
+                headline = {
+                    Text("${if (ch.number > 0) "${ch.number}  " else ""}${ch.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                supporting = if (prog != null) ({ Text(prog.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier.clip(RoundedCornerShape(50)).background(Color(0xCC151C2E)).padding(horizontal = 20.dp, vertical = 10.dp),
+    )
+}
+
 /** Lecteur films : contrôles Media3 standards (lecture/pause, avance, recul). */
+@OptIn(UnstableApi::class)
 @Composable
 fun VodPlayerScreen(vm: AppViewModel, item: VodItem) {
     val error by vm.playerManager.error.collectAsStateWithLifecycle()
@@ -140,12 +276,22 @@ fun VodPlayerScreen(vm: AppViewModel, item: VodItem) {
                 PlayerView(ctx).apply {
                     useController = true
                     keepScreenOn = true
+                    controllerShowTimeoutMs = 4_000
                     player = vm.playerManager.player
                     requestFocus()
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
-        error?.let { Text(it, color = Color(0xFFFF6B6B), modifier = Modifier.align(Alignment.Center)) }
+        error?.let {
+            Column(
+                Modifier.align(Alignment.Center).clip(RoundedCornerShape(16.dp)).background(Color(0xE6151C2E)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.padding(4.dp))
+                Text(it, color = Danger)
+            }
+        }
     }
 }

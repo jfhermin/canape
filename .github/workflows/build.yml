@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,9 +19,32 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compiler l'APK
-        run: ./gradlew --no-daemon assembleRelease
+
+      # Clé de signature stable, fournie par les secrets du dépôt (jamais versionnée).
+      - name: Préparer la clé de signature
+        env:
+          KEYSTORE_B64: ${{ secrets.CANAPE_KEYSTORE_B64 }}
+        if: env.KEYSTORE_B64 != ''
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/canape.jks"
+          echo "CANAPE_KEYSTORE=$RUNNER_TEMP/canape.jks" >> "$GITHUB_ENV"
+
+      - name: Tests, analyse (lint) et compilation
+        env:
+          CANAPE_KEYSTORE_PASSWORD: ${{ secrets.CANAPE_KEYSTORE_PASSWORD }}
+          CANAPE_KEY_ALIAS: ${{ secrets.CANAPE_KEY_ALIAS }}
+          CANAPE_KEY_PASSWORD: ${{ secrets.CANAPE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+
       - uses: actions/upload-artifact@v4
         with:
-          name: LecteurIPTV-apk
+          name: Canape-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapports
+          path: |
+            app/build/reports/
+          retention-days: 7

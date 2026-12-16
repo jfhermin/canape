@@ -1,36 +1,41 @@
-# Lecteur IPTV pour Fire TV
+# Canapé
 
-Lecteur IPTV gratuit pour Fire TV / Android TV, compatible **Xtream Codes**
-(URL du serveur + identifiant + mot de passe). Inspiré de Tivimate, sans version payante.
+Lecteur IPTV **gratuit** pour Fire TV / Android TV, compatible **Xtream Codes**
+(adresse du serveur + identifiant + mot de passe, ou lien M3U complet).
+Inspiré de Tivimate, sans version payante.
 
-## Stack
-- Kotlin, Jetpack Compose for TV (`androidx.tv.material3`), navigation 100 % télécommande
-- Media3 / ExoPlayer (flux TS et HLS), OkHttp partagé entre API et lecture
-- Cache disque des listes : démarrage instantané, rafraîchissement en arrière-plan
-
-## Fonctions du MVP (v0.1)
-- Connexion Xtream (accepte aussi l'URL M3U complète `get.php?username=…&password=…`)
-- TV en direct : catégories, liste des chaînes avec logo et programme en cours,
-  bandeau « Maintenant / Ensuite »
-- Lecteur direct : ▲▼ ou CH+/CH− pour zapper, OK = infos, Menu = bascule TS/HLS
+## Fonctions (v0.2)
+- Connexion Xtream, ou collage direct du lien M3U (`get.php?username=…&password=…`)
+- TV en direct : menu latéral, catégories (le survol sélectionne), chaînes avec logo,
+  programme en cours et barre de progression, panneau « Maintenant / Ensuite »
+- Lecteur direct : ▲▼ ou CH+/CH− zapper · OK ou ◀ liste des chaînes par-dessus l'image ·
+  ▶ infos · Menu bascule TS/HLS · chiffres = aller au numéro · Retour
+- Reprise automatique : le focus revient sur la dernière chaîne regardée
+- 2 nouvelles tentatives automatiques si le flux coupe, messages d'erreur clairs
 - Films (VOD) : grille d'affiches par catégorie, lecture avec contrôles standards
-- Identifiants saisis dans l'app et stockés uniquement sur l'appareil
+- Démarrage instantané grâce au cache des listes, rafraîchi en arrière-plan
 
-## Feuille de route
-1. Guide EPG complet en grille (xmltv.php), favoris, dernière chaîne au démarrage
-2. Séries, recherche globale, reprise de lecture des films
-3. Replay / catch-up, plusieurs playlists, contrôle parental
-4. Multi-vue, enregistrement, décodeur FFmpeg (AC3/DTS)
+## Sécurité
+- Mot de passe chiffré (AES-256-GCM, clé non extractible dans l'Android Keystore)
+- Aucune sauvegarde cloud ni transfert d'appareil des données de l'app
+- Aucune URL (qui contient le mot de passe) n'est journalisée ni affichée dans les erreurs
+- Identifiants encodés dans les URL ; schémas locaux (`file:`, `content:`…) refusés
+  pour le serveur comme pour les logos ; extensions de fichiers filtrées
+- HTTPS : seuls les certificats système sont acceptés. HTTP reste autorisé car la
+  quasi-totalité des fournisseurs Xtream n'offrent que HTTP
+- Clé de signature hors du dépôt (secrets GitHub)
+
+## Tests
+`./gradlew testDebugUnitTest` : 18 tests (analyse JSON tolérante, saisie, encodage des
+URL, authentification sur serveur simulé, absence du mot de passe dans les erreurs).
 
 ## Compiler
-- **GitHub Actions** : chaque push sur `main` produit l'APK (onglet *Actions* → artefact `LecteurIPTV-apk`).
+- **GitHub Actions** : chaque push sur `main` lance tests + lint + compilation
+  et publie l'APK (onglet *Actions* → artefact `Canape-apk`).
 - **Android Studio** : ouvrir le dossier, puis *Build → Build APK(s)*.
 
-## Installer sur la Fire TV
-1. Fire TV : *Paramètres → Ma Fire TV → Options pour les développeurs* → autoriser
-   les applications de sources inconnues (pour l'app **Downloader**).
-2. Installer **Downloader** depuis l'Appstore Amazon.
-3. Dans Downloader, saisir l'URL de l'APK (ou utiliser `adb install` depuis un ordinateur).
-
-L'APK est signé avec une clé fixe (`app/debug.keystore`), donc les mises à jour
-s'installent par-dessus sans perdre la connexion.
+## Feuille de route
+1. Guide EPG complet en grille (xmltv.php), favoris, recherche
+2. Séries, reprise de lecture des films
+3. Replay / catch-up, plusieurs playlists, contrôle parental
+4. Multi-vue, enregistrement, décodeur FFmpeg (AC3/DTS)

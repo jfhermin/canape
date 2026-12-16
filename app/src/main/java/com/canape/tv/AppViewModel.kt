@@ -53,6 +53,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val busy = MutableStateFlow(false)
     val loginError = MutableStateFlow<String?>(null)
     val loadError = MutableStateFlow<String?>(null)
+    val loading = MutableStateFlow(false)
     val account = MutableStateFlow<AccountInfo?>(null)
 
     val liveCategories = MutableStateFlow<List<Category>>(emptyList())
@@ -73,11 +74,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Guide court (en cours + à suivre) par identifiant de chaîne. */
     val epg = MutableStateFlow<Map<Int, List<EpgEntry>>>(emptyMap())
-    private val epgRequested = mutableSetOf<Int>()
+    private val epgFetchedAt = mutableMapOf<Int, Long>()
+
+    /** Dernière chaîne regardée : sert à replacer le focus au retour et au démarrage. */
+    val lastChannelId = MutableStateFlow<Int?>(null)
+
+    /** Demande à la liste des chaînes de reprendre le focus (démarrage, retour du lecteur). */
+    val restoreFocus = MutableStateFlow(true)
 
     init {
         viewModelScope.launch {
             liveFormat = store.liveFormat()
+            lastChannelId.value = store.lastChannelId()
             val saved = store.credentials()
             if (saved == null) {
                 screen.value = Screen.Login
@@ -90,6 +98,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun login(server: String, username: String, password: String) {
+        if (busy.value) return
         viewModelScope.launch {
             busy.value = true
             loginError.value = null
@@ -115,9 +124,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             store.clear()
             cache.clear()
             client = null
+            account.value = null
             allChannels.value = emptyList(); liveCategories.value = emptyList()
             allVod.value = emptyList(); vodCategories.value = emptyList()
-            epg.value = emptyMap(); epgRequested.clear()
+            selectedLiveCategory.value = null; selectedVodCategory.value = null
+            epg.value = emptyMap(); epgFetchedAt.clear()
+            lastChannelId.value = null
             screen.value = Screen.Login
         }
     }
@@ -127,13 +139,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadContent() {
         val c = client ?: return
         loadError.value = null
-        viewModelScope.launch { load(c, "live_categories", "get_live_categories", XtreamClient::parseCategories) { liveCategories.value = it } }
-        viewModelScope.launch { load(c, "live_streams", "get_live_streams", XtreamClient::parseLiveStreams) { allChannels.value = it } }
-        viewModelScope.launch { load(c, "vod_categories", "get_vod_categories", XtreamClient::parseCategories) { vodCategories.value = it } }
-        viewModelScope.launch { load(c, "vod_streams", "get_vod_streams", XtreamClient::parseVodStreams) { allVod.value = it } }
-        if (account.value == null) viewModelScope.launch {
-            runCatching { c.authenticate() }.onSuccess { account.value = it }
-        }
+        viewModelScope.launch {
+            loading.value = true
+            launch { load(c, "live_categories", "get_live_categories", XtreamClient::parseCategories) { liveCategories.value = it } }
+            launch { load(c, "live_streams", "get_live_streams", XtreamClient::parseLiveStreams) { allChannels.value = it } }
+            launch { load(c, "vod_categories", "get_vod_categories", XtreamClient::parseCategories) { vodCategories.value = it } }
+            launch { load(c, "vod_streams", "get_vod_streams", XtreamClient::parseVodStreams) { allVod.value = it } }
+            launch { runCatching { c.authenticate() }.onSuccess { account.value = it } }
+        }.invokeOnCompletion { loading.value = false }
     }
 
     /** Affiche d'abord le cache disque, puis remplace par la version fraîche du serveur. */
@@ -151,29 +164,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sink(parsed)
             cache.write(key, raw)
         } catch (e: Exception) {
-            if (cached == null) loadError.value = "Chargement impossible : ${e.message}"
+            if (cached == null) loadError.value = e.message ?: "Chargement impossible"
         }
     }
 
+    /** Charge le guide d'une chaîne s'il manque, s'il a plus de 10 min ou si le programme est fini. */
     fun requestEpg(channel: LiveChannel) {
         val c = client ?: return
-        if (!epgRequested.add(channel.id)) return
+        val now = System.currentTimeMillis()
+        val fetched = epgFetchedAt[channel.id]
+        val stale = fetched == null || now - fetched > 10 * 60_000 ||
+            epg.value[channel.id]?.firstOrNull()?.let { it.end * 1000 < now } == true
+        if (!stale) return
+        epgFetchedAt[channel.id] = now
         viewModelScope.launch {
             runCatching { c.shortEpg(channel.id) }
                 .onSuccess { list -> epg.update { it + (channel.id to list) } }
-                .onFailure { epgRequested.remove(channel.id) }
+                .onFailure { epgFetchedAt.remove(channel.id) }
         }
-    }
-
-    fun currentProgram(channelId: Int): EpgEntry? {
-        val now = System.currentTimeMillis() / 1000
-        return epg.value[channelId]?.firstOrNull { now in it.start until it.end }
     }
 
     fun openLive(index: Int) { screen.value = Screen.PlayLive(index) }
 
     fun playLive(channel: LiveChannel) {
         val c = client ?: return
+        lastChannelId.value = channel.id
+        viewModelScope.launch { store.setLastChannelId(channel.id) }
         playerManager.play(c.liveUrl(channel.id, liveFormat))
     }
 
@@ -192,6 +208,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun backToHome() {
         playerManager.stop()
+        restoreFocus.value = true
         screen.value = Screen.Home
     }
 

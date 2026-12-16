@@ -1,11 +1,14 @@
 package com.canape.tv.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,179 +20,312 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItems
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
 import androidx.tv.material3.Card
-import androidx.tv.material3.ListItem
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.canape.tv.AppViewModel
+import com.canape.tv.R
 import com.canape.tv.Section
 import com.canape.tv.data.Category
 import com.canape.tv.data.EpgEntry
 import com.canape.tv.data.LiveChannel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private val timeFormat = SimpleDateFormat("HH:mm", Locale.FRANCE)
-fun hhmm(sec: Long): String = timeFormat.format(Date(sec * 1000))
 
 @Composable
 fun HomeScreen(vm: AppViewModel) {
     val section by vm.section.collectAsStateWithLifecycle()
-    val loadError by vm.loadError.collectAsStateWithLifecycle()
-
-    Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        // Colonne de gauche : sections + catégories
-        Column(Modifier.width(280.dp).fillMaxHeight()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.section.value = Section.LIVE }) { Text("TV direct") }
-                Button(onClick = { vm.section.value = Section.MOVIES }) { Text("Films") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                Button(onClick = { vm.refresh() }) { Text("Actualiser") }
-                Button(onClick = { vm.logout() }) { Text("Déconnexion") }
-            }
-            Box(Modifier.height(12.dp))
-            if (section == Section.LIVE) {
-                val cats by vm.liveCategories.collectAsStateWithLifecycle()
-                val sel by vm.selectedLiveCategory.collectAsStateWithLifecycle()
-                CategoryList(cats, sel) { vm.selectedLiveCategory.value = it }
-            } else {
-                val cats by vm.vodCategories.collectAsStateWithLifecycle()
-                val sel by vm.selectedVodCategory.collectAsStateWithLifecycle()
-                CategoryList(cats, sel) { vm.selectedVodCategory.value = it }
-            }
-        }
-
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            loadError?.let { Text(it, color = androidx.compose.ui.graphics.Color(0xFFFF6B6B)) }
-            if (section == Section.LIVE) LiveContent(vm) else MoviesContent(vm)
-        }
-    }
-}
-
-@Composable
-private fun CategoryList(cats: List<Category>, selected: String?, onSelect: (String?) -> Unit) {
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item {
-            ListItem(
-                selected = selected == null,
-                onClick = { onSelect(null) },
-                headlineContent = { Text("Toutes") },
-            )
-        }
-        items(cats, key = { it.id }) { cat ->
-            ListItem(
-                selected = selected == cat.id,
-                onClick = { onSelect(cat.id) },
-                headlineContent = { Text(cat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LiveContent(vm: AppViewModel) {
-    val channels by vm.channels.collectAsStateWithLifecycle()
-    val epg by vm.epg.collectAsStateWithLifecycle()
-    var focused by remember { mutableStateOf<LiveChannel?>(null) }
-    val now = System.currentTimeMillis() / 1000
-
-    // Bandeau « en cours / à suivre » de la chaîne survolée
-    Column(
-        Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(12.dp))
-            .background(Panel).padding(16.dp),
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        val ch = focused
-        if (ch == null) {
-            Text("${channels.size} chaînes", color = Muted)
-        } else {
-            val list = epg[ch.id].orEmpty().filter { it.end > now }
-            Text(ch.name, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-            list.getOrNull(0)?.let { ProgramLine("Maintenant", it) }
-            list.getOrNull(1)?.let { ProgramLine("Ensuite", it) }
-            if (list.isEmpty()) Text("Pas de guide pour cette chaîne", color = Muted)
-        }
-    }
-    Box(Modifier.height(12.dp))
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
-            val current = epg[ch.id]?.firstOrNull { now in it.start until it.end }
-            ListItem(
-                selected = false,
-                onClick = { vm.openLive(index) },
-                modifier = Modifier.onFocusChanged {
-                    if (it.isFocused) { focused = ch; vm.requestEpg(ch) }
-                },
-                leadingContent = {
-                    AsyncImage(
-                        model = ch.logo, contentDescription = null,
-                        contentScale = ContentScale.Fit, modifier = Modifier.size(56.dp, 36.dp),
-                    )
-                },
-                headlineContent = {
-                    Text("${ch.number}  ${ch.name}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                supportingContent = if (current != null) ({
-                    Text("${hhmm(current.start)} ${current.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }) else null,
-                trailingContent = if (ch.hasCatchup) ({ Text("⟲", color = Muted) }) else null,
-            )
+        NavRail(vm, section)
+        when (section) {
+            Section.LIVE -> LiveSection(vm)
+            Section.MOVIES -> MoviesSection(vm)
         }
     }
 }
 
+// ---------------------------------------------------------------- Menu latéral
+
 @Composable
-fun ProgramLine(label: String, e: EpgEntry) {
-    Text(
-        "$label · ${hhmm(e.start)}–${hhmm(e.end)}  ${e.title}",
-        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted,
+private fun NavRail(vm: AppViewModel, section: Section) {
+    val account by vm.account.collectAsStateWithLifecycle()
+    val loading by vm.loading.collectAsStateWithLifecycle()
+    var confirmLogout by remember { mutableStateOf(false) }
+    Column(Modifier.width(210.dp).fillMaxHeight()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(36.dp))
+            Text("Canapé", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 10.dp))
+        }
+        Text(rememberClock(), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light,
+            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 24.dp))
+
+        CanapeListItem(section == Section.LIVE, { vm.section.value = Section.LIVE }, { Text("TV en direct") })
+        CanapeListItem(section == Section.MOVIES, { vm.section.value = Section.MOVIES }, { Text("Films") })
+        Spacer(Modifier.height(16.dp))
+        CanapeListItem(false, { vm.refresh() }, { Text(if (loading) "Actualisation…" else "Actualiser") })
+        CanapeListItem(
+            selected = false,
+            onClick = { if (confirmLogout) vm.logout() else confirmLogout = true },
+            headline = { Text(if (confirmLogout) "Confirmer ?" else "Se déconnecter") },
+            modifier = Modifier.onFocusChanged { if (!it.isFocused) confirmLogout = false },
+        )
+
+        Spacer(Modifier.weight(1f))
+        account?.expiresAt?.let {
+            Text("Abonnement jusqu'au\n${dayDate(it)}", color = Muted, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Catégories
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun CategoryColumn(title: String, cats: List<Category>, selected: String?, onSelect: (String?) -> Unit) {
+    val focus = LocalFocusManager.current
+    val selectedReq = remember { FocusRequester() }
+    fun Modifier.markSelected(isSel: Boolean) = if (isSel) focusRequester(selectedReq) else this
+    Column(Modifier.width(250.dp).fillMaxHeight()) {
+        SectionTitle(title)
+        // En revenant dans la colonne, le focus retourne sur la catégorie active
+        // (et non sur celle qui se trouve à la même hauteur), pour ne pas changer de liste par erreur.
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.focusRestorer { selectedReq },
+        ) {
+            item(key = "all") {
+                CategoryRow("Toutes", selected == null, { onSelect(null) }, Modifier.markSelected(selected == null)) {
+                    focus.moveFocus(FocusDirection.Right)
+                }
+            }
+            items(cats, key = { it.id }) { cat ->
+                CategoryRow(cat.name, selected == cat.id, { onSelect(cat.id) }, Modifier.markSelected(selected == cat.id)) {
+                    focus.moveFocus(FocusDirection.Right)
+                }
+            }
+        }
+    }
+}
+
+/** Survoler une catégorie la sélectionne (comme Tivimate) ; OK passe à la liste. */
+@Composable
+private fun CategoryRow(name: String, selected: Boolean, select: () -> Unit, modifier: Modifier, enter: () -> Unit) {
+    CanapeListItem(
+        selected = selected,
+        onClick = { select(); enter() },
+        headline = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = modifier.onFocusChanged { if (it.isFocused) select() },
     )
 }
 
+// ---------------------------------------------------------------- TV en direct
+
 @Composable
-private fun MoviesContent(vm: AppViewModel) {
-    val items by vm.vod.collectAsStateWithLifecycle()
-    Text("${items.size} films", color = Muted)
-    Box(Modifier.height(8.dp))
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(150.dp),
-        contentPadding = PaddingValues(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+private fun RowScope.LiveSection(vm: AppViewModel) {
+    val cats by vm.liveCategories.collectAsStateWithLifecycle()
+    val sel by vm.selectedLiveCategory.collectAsStateWithLifecycle()
+    val channels by vm.channels.collectAsStateWithLifecycle()
+    val epg by vm.epg.collectAsStateWithLifecycle()
+    val loading by vm.loading.collectAsStateWithLifecycle()
+    val error by vm.loadError.collectAsStateWithLifecycle()
+    val lastId by vm.lastChannelId.collectAsStateWithLifecycle()
+    var focused by remember { mutableStateOf<LiveChannel?>(null) }
+
+    CategoryColumn("Catégories", cats, sel) { vm.selectedLiveCategory.value = it }
+
+    Column(Modifier.weight(1f).fillMaxHeight()) {
+        SectionTitle(if (channels.isEmpty()) "Chaînes" else "${channels.size} chaînes")
+        when {
+            channels.isEmpty() && loading -> CenteredMessage("Chargement des chaînes…")
+            channels.isEmpty() && error != null -> CenteredMessage("Impossible de charger les chaînes", error)
+            channels.isEmpty() -> CenteredMessage("Aucune chaîne dans cette catégorie")
+            else -> ChannelList(vm, channels, epg, lastId) { focused = it }
+        }
+    }
+
+    InfoPanel(focused ?: channels.firstOrNull { it.id == lastId }, epg)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ChannelList(
+    vm: AppViewModel,
+    channels: List<LiveChannel>,
+    epg: Map<Int, List<EpgEntry>>,
+    lastId: Int?,
+    onFocused: (LiveChannel) -> Unit,
+) {
+    val startIndex = remember(channels) { channels.indexOfFirst { it.id == lastId }.coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (startIndex - 3).coerceAtLeast(0))
+    val restore = remember { FocusRequester() }
+    val now = System.currentTimeMillis() / 1000
+
+    // Au démarrage et au retour du lecteur, le focus revient sur la dernière chaîne regardée.
+    LaunchedEffect(Unit) {
+        if (vm.restoreFocus.value) {
+            withFrameNanos { }
+            runCatching { restore.requestFocus() }
+            vm.restoreFocus.value = false
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.focusRestorer(),
     ) {
-        gridItems(items, key = { _, v -> v.id }) { _, item ->
-            Card(onClick = { vm.openVod(item) }, modifier = Modifier.width(150.dp)) {
-                AsyncImage(
-                    model = item.poster, contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-                )
-                Text(
-                    item.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(6.dp).align(Alignment.Start),
-                )
+        itemsIndexed(channels, key = { _, ch -> ch.id }) { index, ch ->
+            val current = epg[ch.id]?.firstOrNull { now in it.start until it.end }
+            CanapeListItem(
+                selected = ch.id == lastId,
+                onClick = { vm.openLive(index) },
+                modifier = Modifier
+                    .then(if (index == startIndex) Modifier.focusRequester(restore) else Modifier)
+                    .onFocusChanged { if (it.isFocused) { onFocused(ch); vm.requestEpg(ch) } },
+                leading = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (ch.number > 0) "${ch.number}" else "", color = LocalContentColor.current.copy(alpha = 0.7f),
+                            modifier = Modifier.width(44.dp), maxLines = 1)
+                        ChannelLogo(ch.logo, ch.name, 64.dp, 40.dp)
+                    }
+                },
+                headline = { Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
+                supporting = if (current != null) ({
+                    Column {
+                        Text("${hhmm(current.start)}  ${current.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val c = LocalContentColor.current
+                        Box(Modifier.padding(top = 4.dp).fillMaxWidth(0.6f).height(3.dp).clip(RoundedCornerShape(2.dp))
+                            .background(c.copy(alpha = 0.25f))) {
+                            Box(Modifier.fillMaxWidth(current.progress(now)).height(3.dp).background(c))
+                        }
+                    }
+                }) else null,
+                trailing = if (ch.hasCatchup) ({ Text("Replay", style = MaterialTheme.typography.labelSmall) }) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoPanel(channel: LiveChannel?, epg: Map<Int, List<EpgEntry>>) {
+    val now = System.currentTimeMillis() / 1000
+    Column(
+        Modifier.width(360.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Panel).padding(24.dp),
+    ) {
+        if (channel == null) {
+            CenteredMessage("Choisissez une chaîne", "Le programme s'affiche ici.")
+        } else {
+            ChannelDetails(channel, epg, now)
+        }
+    }
+}
+
+@Composable
+private fun ChannelDetails(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>, now: Long) {
+    ChannelLogo(channel.logo, channel.name, 120.dp, 72.dp)
+    Spacer(Modifier.height(16.dp))
+    Text(channel.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (channel.number > 0) Text("Chaîne ${channel.number}", color = Muted)
+    Spacer(Modifier.height(24.dp))
+
+    val list = epg[channel.id].orEmpty().filter { it.end > now }
+    val cur = list.firstOrNull()
+    if (cur == null) {
+        Text("Pas de guide disponible pour cette chaîne.", color = Muted)
+    } else {
+        Text("MAINTENANT", color = Accent, style = MaterialTheme.typography.labelMedium)
+        Text(cur.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("${hhmm(cur.start)} – ${hhmm(cur.end)}", color = Muted, modifier = Modifier.padding(vertical = 6.dp))
+        ProgressLine(cur.progress(now))
+        if (cur.description.isNotBlank()) {
+            Text(cur.description, color = Muted, maxLines = 6, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 12.dp))
+        }
+        list.drop(1).take(2).forEach { next ->
+            Spacer(Modifier.height(20.dp))
+            Text("${hhmm(next.start)}  ${next.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Films
+
+@Composable
+private fun RowScope.MoviesSection(vm: AppViewModel) {
+    val cats by vm.vodCategories.collectAsStateWithLifecycle()
+    val sel by vm.selectedVodCategory.collectAsStateWithLifecycle()
+    val items by vm.vod.collectAsStateWithLifecycle()
+    val loading by vm.loading.collectAsStateWithLifecycle()
+
+    CategoryColumn("Catégories", cats, sel) { vm.selectedVodCategory.value = it }
+
+    Column(Modifier.weight(1f).fillMaxHeight()) {
+        SectionTitle(if (items.isEmpty()) "Films" else "${items.size} films")
+        if (items.isEmpty()) {
+            CenteredMessage(if (loading) "Chargement des films…" else "Aucun film dans cette catégorie")
+        } else LazyVerticalGrid(
+            columns = GridCells.Adaptive(160.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            gridItems(items, key = { it.id }) { item ->
+                Column {
+                    Card(
+                        onClick = { vm.openVod(item) },
+                        shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
+                        border = CardDefaults.border(
+                            focusedBorder = androidx.tv.material3.Border(
+                                androidx.compose.foundation.BorderStroke(3.dp, Accent), shape = RoundedCornerShape(12.dp),
+                            ),
+                        ),
+                    ) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(PanelHigh), contentAlignment = Alignment.Center) {
+                            Text(item.name, color = Muted, maxLines = 4, modifier = Modifier.padding(8.dp))
+                            if (item.poster != null) {
+                                AsyncImage(model = item.poster, contentDescription = item.name,
+                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                    Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                    item.rating?.let { Text("★ $it", color = Accent, style = MaterialTheme.typography.labelSmall) }
+                }
             }
         }
     }
