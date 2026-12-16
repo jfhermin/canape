@@ -60,6 +60,8 @@ fun RowScope.GuideSection(vm: AppViewModel) {
     val full by vm.fullEpg.collectAsStateWithLifecycle()
     val status by vm.guideStatus.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val reminderKeys = remember(prefs.reminders) { prefs.reminders.map { "${it.channelId}@${it.start}" }.toSet() }
     val now = remember { System.currentTimeMillis() / 1000 }
     val hasReplay = remember(channels) { channels.any { it.hasCatchup } }
     // Origine de la grille : 6 h en arrière si le replay existe, sinon 1 h.
@@ -78,7 +80,7 @@ fun RowScope.GuideSection(vm: AppViewModel) {
             val f = focused
             if (f == null) {
                 Text(status ?: "Choisissez une émission", style = MaterialTheme.typography.titleMedium)
-                Text("Catégorie et favoris : onglet TV en direct.", color = Muted)
+                Text("OK sur une émission à venir : rappel. Catégorie et favoris : onglet TV.", color = Muted)
             } else {
                 val (ch, e) = f
                 Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -86,7 +88,8 @@ fun RowScope.GuideSection(vm: AppViewModel) {
                     e.end <= now && vm.canReplay(ch, e) -> "OK : revoir en replay"
                     e.end <= now -> "Terminé"
                     e.start <= now -> "En cours · OK : regarder"
-                    else -> "À venir"
+                    "${ch.id}@${e.start}" in reminderKeys -> "🔔 Rappel posé · OK : retirer"
+                    else -> "À venir · OK : me le rappeler"
                 }
                 Text("${ch.name} · ${dayLabel(e.start)} ${hhmm(e.start)}–${hhmm(e.end)} · $state", color = Accent,
                     style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -123,7 +126,7 @@ fun RowScope.GuideSection(vm: AppViewModel) {
                                     val w = (xOf(e.end) - x).coerceAtLeast(6f)
                                     val isFirst = ch == channels.first() && now in e.start until e.end
                                     ProgramCell(
-                                        e, now,
+                                        e, now, "${ch.id}@${e.start}" in reminderKeys,
                                         modifier = Modifier
                                             .offset(x = (x - scrollDp).dp)
                                             .width((w - 3f).dp)
@@ -142,7 +145,7 @@ fun RowScope.GuideSection(vm: AppViewModel) {
                                                 e.start <= now && now < e.end -> vm.watchChannel(ch)
                                                 e.end <= now && vm.canReplay(ch, e) -> vm.playReplay(ch, e)
                                                 e.end <= now -> vm.watchChannel(ch)
-                                                else -> Unit
+                                                else -> vm.toggleReminder(ch, e)
                                             }
                                         },
                                         onLongClick = { vm.toggleFavorite(ch) },
@@ -202,7 +205,7 @@ private fun ChannelCell(ch: LiveChannel, favorite: Boolean) {
 }
 
 @Composable
-private fun ProgramCell(e: EpgEntry, now: Long, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ProgramCell(e: EpgEntry, now: Long, reminder: Boolean, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val past = e.end <= now
     val live = e.start <= now && now < e.end
     Surface(
@@ -220,7 +223,7 @@ private fun ProgramCell(e: EpgEntry, now: Long, modifier: Modifier, onClick: () 
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp)) {
             Text(e.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-            Text(hhmm(e.start), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+            Text(if (reminder) "🔔 ${hhmm(e.start)}" else hhmm(e.start), maxLines = 1, style = MaterialTheme.typography.labelSmall)
         }
     }
 }

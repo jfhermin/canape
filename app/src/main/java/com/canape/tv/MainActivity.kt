@@ -12,7 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Text
+import com.canape.tv.ui.ActionDialog
 import com.canape.tv.ui.AppTheme
+import com.canape.tv.ui.PinDialog
+import com.canape.tv.ui.ToastHost
+import com.canape.tv.ui.hhmm
 import com.canape.tv.ui.CrashScreen
 import com.canape.tv.ui.HomeScreen
 import com.canape.tv.ui.LivePlayerScreen
@@ -36,14 +40,31 @@ private fun App(vm: AppViewModel = viewModel()) {
         CrashScreen(report) { vm.crashReport.value = null }
         return
     }
-    when (val s = screen) {
-        Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Chargement…")
+    val toast by vm.toast.collectAsStateWithLifecycle()
+    val pinRequest by vm.pinRequest.collectAsStateWithLifecycle()
+    val reminder by vm.reminderAlert.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        when (val s = screen) {
+            Screen.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Chargement…")
+            }
+            is Screen.Login -> LoginScreen(vm, s.adding)
+            Screen.Home -> HomeScreen(vm)
+            is Screen.PlayLive -> LivePlayerScreen(vm, s.channelId)
+            is Screen.PlayVod -> VodPlayerScreen(vm, s.item)
+            is Screen.SeriesDetail -> SeriesDetailScreen(vm, s.series)
         }
-        Screen.Login -> LoginScreen(vm)
-        Screen.Home -> HomeScreen(vm)
-        is Screen.PlayLive -> LivePlayerScreen(vm, s.channelId)
-        is Screen.PlayVod -> VodPlayerScreen(vm, s.item)
-        is Screen.SeriesDetail -> SeriesDetailScreen(vm, s.series)
+        ToastHost(toast) { vm.toast.value = null }
+    }
+    if (pinRequest != null) {
+        PinDialog("Code parental", onSubmit = vm::checkPin, onDismiss = { vm.pinRequest.value = null })
+    }
+    reminder?.let { r ->
+        ActionDialog(
+            title = "🔔 ${r.title}",
+            subtitle = "Commence à ${hhmm(r.start)} sur ${r.channelName}",
+            actions = listOf("▶  Regarder maintenant" to { vm.watchReminder(r) }),
+            onDismiss = { vm.reminderAlert.value = null },
+        )
     }
 }

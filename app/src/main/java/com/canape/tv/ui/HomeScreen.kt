@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +56,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.canape.tv.AppViewModel
 import com.canape.tv.FAVORITES
+import com.canape.tv.FOR_YOU
 import com.canape.tv.RESUME
 import com.canape.tv.R
 import com.canape.tv.Section
@@ -78,6 +82,8 @@ fun HomeScreen(vm: AppViewModel) {
                 Section.MOVIES -> MoviesSection(vm)
                 Section.SERIES -> SeriesSection(vm)
                 Section.SEARCH -> SearchSection(vm)
+                Section.SPORT -> SportSection(vm)
+                Section.SETTINGS -> SettingsSection(vm)
             }
         }
     }
@@ -89,7 +95,8 @@ fun HomeScreen(vm: AppViewModel) {
 private fun TopBar(vm: AppViewModel, section: Section) {
     val account by vm.account.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
-    var confirmLogout by remember { mutableStateOf(false) }
+    val profile by vm.activeProfile.collectAsStateWithLifecycle()
+    val profiles by vm.profiles.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(36.dp))
         Text("Canapé", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
@@ -99,10 +106,13 @@ private fun TopBar(vm: AppViewModel, section: Section) {
         }
         Spacer(Modifier.weight(1f))
         Chip(if (loading) "…" else "↻", false) { vm.refresh() }
-        Chip(
-            if (confirmLogout) "Se déconnecter ?" else "⏻", false,
-            Modifier.onFocusChanged { if (!it.isFocused) confirmLogout = false },
-        ) { if (confirmLogout) vm.logout() else confirmLogout = true }
+        // Plusieurs playlists : la pastille passe à la suivante.
+        if (profiles.size > 1) profile?.let { p ->
+            Chip("▤ ${p.name.take(14)}", false) {
+                val i = profiles.indexOfFirst { it.id == p.id }
+                vm.switchProfile(profiles[(i + 1) % profiles.size])
+            }
+        }
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 20.dp)) {
             Text(rememberClock(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Light)
             account?.expiresAt?.let {
@@ -133,52 +143,78 @@ private fun Chip(text: String, selected: Boolean, modifier: Modifier = Modifier,
 
 // ---------------------------------------------------------------- Catégories
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CategoryColumn(
-    title: String, cats: List<Category>, selected: String?, showFavorites: Boolean = false,
-    showResume: Boolean = false, onSelect: (String?) -> Unit,
+    vm: AppViewModel, kind: String, title: String, cats: List<Category>, selected: String?,
+    showFavorites: Boolean = false, showResume: Boolean = false, showForYou: Boolean = false,
+    onSelect: (String?) -> Unit,
 ) {
     val focus = LocalFocusManager.current
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val global by vm.global.collectAsStateWithLifecycle()
+    var actionsFor by remember { mutableStateOf<Category?>(null) }
+    // Une catégorie verrouillée ne s'ouvre pas au simple survol : OK demande le code.
+    fun open(cat: Category) = vm.withPin(kind, cat) { onSelect(cat.id); focus.moveFocus(FocusDirection.Right) }
+
     Column(Modifier.width(230.dp).fillMaxHeight()) {
         SectionTitle(title)
         // Pas de focusRestorer ici : en Compose 1.7 il fait planter les listes quand
         // elles sont retirées de l'écran (« Release should only be called once »).
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (showResume) item(key = "resume") {
-                CategoryRow("▶  Reprendre", selected == RESUME, { onSelect(RESUME) }, Modifier) {
-                    focus.moveFocus(FocusDirection.Right)
-                }
+                CategoryRow("▶  Reprendre", selected == RESUME, { onSelect(RESUME) }) { focus.moveFocus(FocusDirection.Right) }
+            }
+            if (showForYou) item(key = "foryou") {
+                CategoryRow("✦  Pour vous", selected == FOR_YOU, { onSelect(FOR_YOU) }) { focus.moveFocus(FocusDirection.Right) }
             }
             if (showFavorites) item(key = "fav") {
-                CategoryRow("★  Favoris", selected == FAVORITES, { onSelect(FAVORITES) }, Modifier) {
-                    focus.moveFocus(FocusDirection.Right)
-                }
+                CategoryRow("★  Favoris", selected == FAVORITES, { onSelect(FAVORITES) }) { focus.moveFocus(FocusDirection.Right) }
             }
             item(key = "all") {
-                CategoryRow("Toutes", selected == null, { onSelect(null) }, Modifier) {
-                    focus.moveFocus(FocusDirection.Right)
-                }
+                CategoryRow("Toutes", selected == null, { onSelect(null) }) { focus.moveFocus(FocusDirection.Right) }
             }
             items(cats, key = { it.id }) { cat ->
-                CategoryRow(cat.name, selected == cat.id, { onSelect(cat.id) }, Modifier) {
-                    focus.moveFocus(FocusDirection.Right)
-                }
+                val key = "$kind:${cat.id}"
+                @Suppress("UNUSED_VARIABLE") val watch = prefs to global // recompose quand verrous ou réglages changent
+                val locked = vm.isLocked(kind, cat)
+                val pinned = key in prefs.pinnedCategories
+                val label = (if (pinned) "📌 " else "") + (if (locked) "🔒 " else "") + cat.name
+                CategoryRow(label, selected == cat.id,
+                    select = { if (!locked) onSelect(cat.id) },
+                    onLongClick = { actionsFor = cat },
+                    enter = { open(cat) })
             }
         }
+        Text("Appui long : options", color = Muted, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+    }
+
+    actionsFor?.let { cat ->
+        val key = "$kind:${cat.id}"
+        ActionDialog(
+            title = cat.name,
+            actions = listOf(
+                (if (key in prefs.pinnedCategories) "Ne plus épingler" else "📌 Épingler en tête") to { vm.togglePinned(kind, cat.id) },
+                "Masquer cette catégorie" to { vm.toggleHidden(kind, cat.id); if (selected == cat.id) onSelect(null) },
+                (if (key in prefs.lockedCategories) "🔓 Retirer le verrou" else "🔒 Verrouiller (code parental)") to { vm.toggleLocked(kind, cat.id) },
+            ),
+            onDismiss = { actionsFor = null },
+        )
     }
 }
 
 /** Survoler une catégorie la sélectionne (comme Tivimate) ; OK passe à la liste. */
 @Composable
-private fun CategoryRow(name: String, selected: Boolean, select: () -> Unit, modifier: Modifier, enter: () -> Unit) {
+private fun CategoryRow(
+    name: String, selected: Boolean, select: () -> Unit,
+    onLongClick: (() -> Unit)? = null, enter: () -> Unit,
+) {
     CanapeListItem(
         selected = selected,
         onClick = { select(); enter() },
+        onLongClick = onLongClick,
         headline = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        modifier = modifier.onFocusChanged { if (it.isFocused) select() },
+        modifier = Modifier.onFocusChanged { if (it.isFocused) select() },
     )
 }
 
@@ -196,7 +232,11 @@ private fun RowScope.LiveSection(vm: AppViewModel) {
     var focused by remember { mutableStateOf<LiveChannel?>(null) }
 
     val favorites by vm.favorites.collectAsStateWithLifecycle()
-    CategoryColumn("Catégories", cats, sel, showFavorites = true) { vm.selectedLiveCategory.value = it }
+    val failed by vm.failedChannels.collectAsStateWithLifecycle()
+    val hasForYou by vm.hasForYou.collectAsStateWithLifecycle()
+    CategoryColumn(vm, "live", "Catégories", cats, sel, showFavorites = true, showForYou = hasForYou) {
+        vm.selectedLiveCategory.value = it
+    }
 
     Column(Modifier.weight(1f).fillMaxHeight()) {
         SectionTitle(if (channels.isEmpty()) "Chaînes" else "${channels.size} chaînes")
@@ -206,13 +246,13 @@ private fun RowScope.LiveSection(vm: AppViewModel) {
             channels.isEmpty() && sel == FAVORITES ->
                 CenteredMessage("Aucun favori", "Restez appuyé sur OK sur une chaîne pour l'ajouter.")
             channels.isEmpty() -> CenteredMessage("Aucune chaîne dans cette catégorie")
-            else -> Box(Modifier.weight(1f)) { ChannelList(vm, channels, epg, lastId, favorites) { focused = it } }
+            else -> Box(Modifier.weight(1f)) { ChannelList(vm, channels, epg, lastId, favorites, failed) { focused = it } }
         }
         Text("OK : regarder   ·   Appui long : favori", color = Muted, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(start = 12.dp, top = 8.dp))
     }
 
-    InfoPanel(focused ?: channels.firstOrNull { it.id == lastId }, epg)
+    InfoPanel(vm, focused ?: channels.firstOrNull { it.id == lastId }, epg)
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -223,6 +263,7 @@ private fun ChannelList(
     epg: Map<Int, List<EpgEntry>>,
     lastId: Int?,
     favorites: Set<Int>,
+    failed: Map<Int, Long>,
     onFocused: (LiveChannel) -> Unit,
 ) {
     val startIndex = remember(channels) { channels.indexOfFirst { it.id == lastId }.coerceAtLeast(0) }
@@ -270,9 +311,12 @@ private fun ChannelList(
                         }
                     }
                 }) else null,
-                trailing = if (ch.id in favorites || ch.hasCatchup) ({
-                    Text(listOfNotNull(if (ch.hasCatchup) "Replay" else null, if (ch.id in favorites) "★" else null)
-                        .joinToString("  "), style = MaterialTheme.typography.labelMedium)
+                trailing = if (ch.id in favorites || ch.hasCatchup || ch.id in failed) ({
+                    Text(listOfNotNull(
+                        if (ch.id in failed) "⚠" else null,
+                        if (ch.hasCatchup) "Replay" else null,
+                        if (ch.id in favorites) "★" else null,
+                    ).joinToString("  "), style = MaterialTheme.typography.labelMedium)
                 }) else null,
             )
         }
@@ -280,26 +324,56 @@ private fun ChannelList(
 }
 
 @Composable
-private fun InfoPanel(channel: LiveChannel?, epg: Map<Int, List<EpgEntry>>) {
+private fun InfoPanel(vm: AppViewModel, channel: LiveChannel?, epg: Map<Int, List<EpgEntry>>) {
     val now = System.currentTimeMillis() / 1000
+    val global by vm.global.collectAsStateWithLifecycle()
     Column(
         Modifier.width(300.dp).fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Panel).padding(22.dp),
     ) {
         if (channel == null) {
             CenteredMessage("Choisissez une chaîne", "Son programme s'affiche ici.")
         } else {
-            ChannelDetails(channel, epg, now)
+            if (global.previewOnHover) PreviewBox(vm, channel)
+            ChannelDetails(channel, epg, now, compact = global.previewOnHover)
         }
     }
 }
 
+/** Mini-aperçu : la chaîne survolée démarre après 1,2 s (même lecteur, donc pas de connexion en plus). */
 @Composable
-private fun ChannelDetails(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>, now: Long) {
-    ChannelLogo(channel.logo, channel.name, 120.dp, 72.dp)
-    Spacer(Modifier.height(16.dp))
-    Text(channel.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun PreviewBox(vm: AppViewModel, channel: LiveChannel) {
+    var started by remember(channel.id) { mutableStateOf(false) }
+    LaunchedEffect(channel.id) {
+        kotlinx.coroutines.delay(1_200)
+        vm.preview(channel)
+        started = true
+    }
+    DisposableEffect(Unit) { onDispose { vm.stopPreview() } }
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
+        contentAlignment = Alignment.Center) {
+        if (started) {
+            AndroidView(
+                factory = { ctx -> PlayerView(ctx).apply { useController = false; player = vm.playerManager.player } },
+                onRelease = { it.player = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            ChannelLogo(channel.logo, channel.name, 96.dp, 56.dp)
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+private fun ChannelDetails(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>, now: Long, compact: Boolean) {
+    if (!compact) {
+        ChannelLogo(channel.logo, channel.name, 120.dp, 72.dp)
+        Spacer(Modifier.height(16.dp))
+    }
+    Text(channel.name, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+        maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
     if (channel.number > 0) Text("Chaîne ${channel.number}", color = Muted)
-    Spacer(Modifier.height(24.dp))
+    Spacer(Modifier.height(if (compact) 10.dp else 24.dp))
 
     val list = epg[channel.id].orEmpty().filter { it.end > now }
     val cur = list.firstOrNull()
@@ -311,11 +385,11 @@ private fun ChannelDetails(channel: LiveChannel, epg: Map<Int, List<EpgEntry>>, 
         Text("${hhmm(cur.start)} – ${hhmm(cur.end)}", color = Muted, modifier = Modifier.padding(vertical = 6.dp))
         ProgressLine(cur.progress(now))
         if (cur.description.isNotBlank()) {
-            Text(cur.description, color = Muted, maxLines = 6, overflow = TextOverflow.Ellipsis,
+            Text(cur.description, color = Muted, maxLines = if (compact) 3 else 6, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 12.dp))
         }
-        list.drop(1).take(2).forEach { next ->
-            Spacer(Modifier.height(20.dp))
+        list.drop(1).take(if (compact) 1 else 2).forEach { next ->
+            Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
             Text("${hhmm(next.start)}  ${next.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -332,7 +406,7 @@ private fun RowScope.MoviesSection(vm: AppViewModel) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val byKey = remember(progress) { progress.associateBy { it.key } }
 
-    CategoryColumn("Catégories", cats, sel, showResume = progress.any { it.key.startsWith("movie:") && it.isResumable }) {
+    CategoryColumn(vm, "vod", "Catégories", cats, sel, showResume = progress.any { it.key.startsWith("movie:") && it.isResumable }) {
         vm.selectedVodCategory.value = it
     }
     PosterGrid(
@@ -350,7 +424,7 @@ private fun RowScope.SeriesSection(vm: AppViewModel) {
     val loading by vm.loading.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
 
-    CategoryColumn("Catégories", cats, sel, showResume = progress.any { it.seriesId != null }) {
+    CategoryColumn(vm, "series", "Catégories", cats, sel, showResume = progress.any { it.seriesId != null }) {
         vm.selectedSeriesCategory.value = it
     }
     PosterGrid(

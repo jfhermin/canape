@@ -54,7 +54,7 @@ import com.canape.tv.AppViewModel
 import com.canape.tv.R
 
 @Composable
-fun LoginScreen(vm: AppViewModel) {
+fun LoginScreen(vm: AppViewModel, adding: Boolean = false) {
     var server by rememberSaveable { mutableStateOf("") }
     var user by rememberSaveable { mutableStateOf("") }
     // Le mot de passe n'est pas « saveable » : il ne doit pas finir dans l'état sauvegardé du système.
@@ -64,6 +64,8 @@ fun LoginScreen(vm: AppViewModel) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     val submit = { vm.login(server, user, pass) }
+    val remote by vm.webRemoteInfo.collectAsStateWithLifecycle()
+    androidx.activity.compose.BackHandler(enabled = adding) { vm.cancelLogin() }
 
     Row(Modifier.fillMaxSize()) {
         // Panneau de marque
@@ -79,6 +81,7 @@ fun LoginScreen(vm: AppViewModel) {
             Tip("1", "Saisissez l'adresse du serveur donnée par votre fournisseur.")
             Tip("2", "Ou collez directement votre lien M3U complet : l'identifiant et le mot de passe seront lus dedans.")
             Tip("3", "Vos identifiants restent sur cette Fire TV, chiffrés.")
+            remote?.let { Tip("📱", "Plus simple au téléphone : ouvrez $it") }
         }
 
         // Carte de connexion
@@ -87,7 +90,7 @@ fun LoginScreen(vm: AppViewModel) {
                 Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Panel).padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Connexion", style = MaterialTheme.typography.headlineSmall)
+                Text(if (adding) "Ajouter une playlist" else "Connexion", style = MaterialTheme.typography.headlineSmall)
                 TvField("Serveur ou lien M3U", server, { server = it }, KeyboardType.Uri,
                     Modifier.focusRequester(first))
                 TvField("Identifiant", user, { user = it })
@@ -103,9 +106,10 @@ fun LoginScreen(vm: AppViewModel) {
                         focusedContainerColor = Accent, focusedContentColor = OnAccent,
                     ),
                 ) {
-                    Text(if (busy) "Connexion en cours…" else "Se connecter",
+                    Text(if (busy) "Connexion en cours…" else if (adding) "Ajouter" else "Se connecter",
                         modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
+                if (adding) TvButton("Annuler", Modifier.fillMaxWidth()) { vm.cancelLogin() }
             }
         }
     }

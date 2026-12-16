@@ -1,5 +1,7 @@
 package com.canape.tv.data
 
+import kotlinx.serialization.Serializable
+
 data class Credentials(val server: String, val username: String, val password: String)
 
 data class AccountInfo(
@@ -80,6 +82,7 @@ data class Playable(
 )
 
 /** Position de lecture mémorisée pour « Reprendre ». */
+@Serializable
 data class WatchProgress(
     val key: String,
     val title: String,

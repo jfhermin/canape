@@ -37,13 +37,17 @@ class PlayerManager(context: Context, http: OkHttpClient) {
     /** Fin d'un film ou d'un épisode (sert à enchaîner l'épisode suivant). */
     val ended: StateFlow<Boolean> = _ended
 
+    private val _readyCount = MutableStateFlow(0)
+    /** Incrémenté à chaque démarrage réussi d'un flux (sert à effacer la marque « chaîne en panne »). */
+    val readyCount: StateFlow<Int> = _readyCount
+
     val player: ExoPlayer
     private val handler = Handler(Looper.getMainLooper())
     private var retries = 0
     private var currentUrl: String? = null
 
     init {
-        val dataSource = OkHttpDataSource.Factory(http).setUserAgent("Canape/0.4 (Android TV)")
+        val dataSource = OkHttpDataSource.Factory(http).setUserAgent("Canape/0.7 (Android TV)")
 
         // TS : démarre sur la première image disponible plutôt que d'attendre une image clé.
         val extractors = DefaultExtractorsFactory()
@@ -69,7 +73,7 @@ class PlayerManager(context: Context, http: OkHttpClient) {
             override fun onPlaybackStateChanged(state: Int) {
                 _buffering.value = state == Player.STATE_BUFFERING
                 _ended.value = state == Player.STATE_ENDED
-                if (state == Player.STATE_READY) { _error.value = null; retries = 0 }
+                if (state == Player.STATE_READY) { _error.value = null; retries = 0; _readyCount.value += 1 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -98,7 +102,12 @@ class PlayerManager(context: Context, http: OkHttpClient) {
         })
     }
 
-    fun play(url: String) {
+    /** Lance [url]. Si ce flux tourne déjà (aperçu → plein écran), on le garde tel quel sauf si [force]. */
+    fun play(url: String, force: Boolean = false) {
+        if (!force && url == currentUrl && player.playbackState != Player.STATE_IDLE && _error.value == null) {
+            player.playWhenReady = true
+            return
+        }
         _error.value = null
         _ended.value = false
         retries = 0
