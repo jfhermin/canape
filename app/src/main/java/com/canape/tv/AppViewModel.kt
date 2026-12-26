@@ -438,7 +438,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(compute, SharingStarted.Eagerly, emptyList())
 
     /** Les 20 plus récents, sans trier tout le catalogue. À date égale, l'ordre du fournisseur est gardé. */
-    private fun <T> List<T>.latest(date: (T) -> Long, keep: (T) -> Boolean, count: Int = 20): List<T> {
+    private fun <T> List<T>.latest(date: (T) -> Long, count: Int = 20, keep: (T) -> Boolean): List<T> {
         val top = ArrayList<T>(count + 1)
         for (it in this) {
             if (top.size == count && date(it) <= date(top.last())) continue
