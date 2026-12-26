@@ -208,9 +208,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPin(pin: String?) = updateGlobal { it.copy(pinHash = pin?.let(SettingsStore::hashPin)) }
 
-    private val locks: Flow<Locks> = combine(prefs, global, unlocked) { p, g, u ->
-        Locks(p.lockedCategories, p.hiddenCategories, g.lockAdult, u)
-    }.distinctUntilChanged()
+    /**
+     * Les listes se calculent à côté de l'affichage : une liste peut arriver avant les réglages posés juste avant elle.
+     * Les calculs relisent donc toujours les réglages du moment ; ces flux ne servent qu'à les relancer.
+     */
+    private fun locksNow() = prefs.value.let { Locks(it.lockedCategories, it.hiddenCategories, global.value.lockAdult, unlocked.value) }
+    private val locks: Flow<Locks> = combine(prefs, global, unlocked) { _, _, _ -> locksNow() }.distinctUntilChanged()
 
     /**
      * Quand on fait défiler les catégories en gardant la touche enfoncée, seule la dernière est préparée.
@@ -273,7 +276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Rubrique filtrée par langue. Liste et filtre arrivent ensemble : rien d'écarté n'apparaît, même un instant. */
     private fun <T> shelf(cats: StateFlow<List<Category>>, items: StateFlow<List<T>>, categoryId: (T) -> String?, name: (T) -> String): StateFlow<Shelf<T>> =
-        combine(cats, items, langChoice) { c, i, choice -> Languages.filter(c, i, choice, categoryId, name) }
+        combine(cats, items, langChoice) { _, _, _ -> Languages.filter(cats.value, items.value, prefs.value.langChoice, categoryId, name) }
             .stateIn(compute, SharingStarted.Eagerly, Shelf.empty())
 
     fun toggleLanguage(code: String) = updateLanguages { it.copy(codes = if (code in it.codes) it.codes - code else it.codes + code) }
@@ -307,7 +310,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (g.hideFailedChannels) p.failedChannels else emptyMap())
     }.distinctUntilChanged()
     val channels: StateFlow<List<LiveChannel>> =
-        combine(liveShelf, liveView.skipWhileScrolling { it.category }, locks) { shelf, view, l ->
+        combine(liveShelf, liveView.skipWhileScrolling { it.category }, locks) { shelf, view, _ ->
+            val l = locksNow()
             val hidden = l.hidden.filter { it.startsWith("live:") }.mapTo(HashSet()) { it.removePrefix("live:") }
             val dayAgo = System.currentTimeMillis() / 1000 - 86_400
             fun List<LiveChannel>.visible(out: Set<String>): List<LiveChannel> =
@@ -360,7 +364,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .distinctUntilChanged().skipWhileScrolling { it.first }
 
     val vod: StateFlow<List<VodItem>> =
-        combine(vodShelf, opened(selectedVodCategory), locks) { shelf, (cat, prog), l ->
+        combine(vodShelf, opened(selectedVodCategory), locks) { shelf, (cat, prog), _ ->
+            val l = locksNow()
             when (cat) {
                 null -> l.closed("vod", shelf.cats).let { out -> if (out.isEmpty()) shelf.items else shelf.items.filter { it.categoryId !in out } }
                 RESUME -> shelf.all.pick(prog.filter { it.isResumable && it.key.startsWith("movie:") }
@@ -377,7 +382,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(compute, SharingStarted.Eagerly, emptyList())
     val selectedSeriesCategory = MutableStateFlow<String?>(null)
     val series: StateFlow<List<Series>> =
-        combine(seriesShelf, opened(selectedSeriesCategory), locks) { shelf, (cat, prog), l ->
+        combine(seriesShelf, opened(selectedSeriesCategory), locks) { shelf, (cat, prog), _ ->
+            val l = locksNow()
             when (cat) {
                 null -> l.closed("series", shelf.cats).let { out -> if (out.isEmpty()) shelf.items else shelf.items.filter { it.categoryId !in out } }
                 RESUME -> shelf.all.pick(prog.mapNotNull { it.seriesId }.distinct()) { it.id }
@@ -404,7 +410,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Vos chaînes : la dernière regardée, puis « Pour vous », puis les favoris ; à défaut, le début de la liste. */
     val homeChannels: StateFlow<List<LiveChannel>> =
-        combine(liveShelf, habits, locks, premium) { shelf, p, l, prem ->
+        combine(liveShelf, habits, locks, premium) { shelf, _, _, prem ->
+            val p = prefs.value
+            val l = locksNow()
             val locked = l.kept("live", shelf.allCats)
             val forYou = if (prem) shelf.items.pick(Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) { it.id } else emptyList()
             val ids = (listOfNotNull(p.lastChannelId) + forYou.map { it.id } + p.favorites).distinct()
@@ -415,7 +423,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Films et séries à finir (un seul épisode par série), hors catégories verrouillées. */
     val continueWatching: StateFlow<List<WatchProgress>> =
-        combine(progress, vodShelf, seriesShelf, locks) { prog, vods, sers, l ->
+        combine(progress, vodShelf, seriesShelf, locks) { prog, vods, sers, _ ->
+            val l = locksNow()
             val started = prog.filter { it.isResumable }
             val lockedVod = l.kept("vod", vods.allCats)
             val lockedSer = l.kept("series", sers.allCats)
@@ -427,12 +436,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctBy { it.seriesId?.let { id -> "series:$id" } ?: it.key }.take(20)
         }.stateIn(compute, SharingStarted.Eagerly, emptyList())
 
-    val recentMovies: StateFlow<List<VodItem>> = combine(vodShelf, locks) { shelf, l ->
+    val recentMovies: StateFlow<List<VodItem>> = combine(vodShelf, locks) { shelf, _ ->
+        val l = locksNow()
         val locked = l.kept("vod", shelf.cats)
         shelf.items.latest({ it.added ?: 0 }) { it.categoryId !in locked && it.poster != null }
     }.stateIn(compute, SharingStarted.Eagerly, emptyList())
 
-    val recentSeries: StateFlow<List<Series>> = combine(seriesShelf, locks) { shelf, l ->
+    val recentSeries: StateFlow<List<Series>> = combine(seriesShelf, locks) { shelf, _ ->
+        val l = locksNow()
         val locked = l.kept("series", shelf.cats)
         shelf.items.latest({ it.updated ?: 0 }) { it.categoryId !in locked && it.cover != null }
     }.stateIn(compute, SharingStarted.Eagerly, emptyList())
