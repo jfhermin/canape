@@ -99,8 +99,8 @@ private fun SideMenu(vm: AppViewModel, section: Section, selected: FocusRequeste
     val width by animateDpAsState(if (open) 196.dp else RailItem, tween(160), label = "menu")
 
     if (open) Box(
-        Modifier.fillMaxHeight().width(420.dp)
-            .background(Brush.horizontalGradient(0f to Night, 0.62f to Night.copy(alpha = 0.96f), 1f to Color.Transparent)),
+        Modifier.fillMaxHeight().width(460.dp)
+            .background(Brush.horizontalGradient(0f to Night, 0.56f to Night, 1f to Color.Transparent)),
     )
     Column(
         Modifier.fillMaxHeight().padding(start = RailStart, top = EdgeV, bottom = 20.dp).width(width)
@@ -110,7 +110,7 @@ private fun SideMenu(vm: AppViewModel, section: Section, selected: FocusRequeste
             .focusGroup(),
     ) {
         // L'heure reste visible à la même place sur tous les écrans.
-        Box(Modifier.height(40.dp).padding(start = if (open) 12.dp else 0.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.height(40.dp), contentAlignment = Alignment.CenterStart) {
             Text(rememberClock(), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
         }
         Spacer(Modifier.height(10.dp))

@@ -656,6 +656,12 @@ private fun clockTime(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
+/** Durée restante, sans les secondes : « 1 h 05 », « 27 min ». */
+fun formatRemaining(ms: Long): String {
+    val min = (ms / 60_000).coerceAtLeast(1)
+    return if (min >= 60) "%d h %02d".format(min / 60, min % 60) else "$min min"
+}
+
 fun formatDuration(ms: Long): String {
     val total = ms / 1000
     val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60

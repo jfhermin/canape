@@ -34,6 +34,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +51,7 @@ import com.canape.tv.FOR_YOU
 import com.canape.tv.data.Category
 import com.canape.tv.data.EpgEntry
 import com.canape.tv.data.LiveChannel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val HOUR_DP = 260f
@@ -92,6 +98,23 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var pageTo by remember { mutableStateOf<String?>(null) }
     val pageFocus = remember { FocusRequester() }
+    // Position suivie à la main : ligne visée et heure de référence. Monter ou descendre garde ainsi la même heure,
+    // alors que la recherche de voisin par défaut dérive vers le passé avec des émissions de longueurs différentes.
+    val cursor = remember(channels) { GuideCursor() }
+    fun moveTo(row: Int, time: Long): Boolean {
+        val ch = channels.getOrNull(row) ?: return false
+        val e = vm.programsFor(ch).firstOrNull { time in it.start until it.end } ?: return false
+        cursor.row = row; cursor.time = time
+        cursor.job?.cancel()
+        cursor.job = scope.launch {
+            pageTo = "${ch.id}@${e.start}"
+            if (state.layoutInfo.visibleItemsInfo.none { it.index == row }) state.scrollToItem((row - 2).coerceAtLeast(0))
+            withFrameNanos { }; withFrameNanos { }
+            runCatching { pageFocus.requestFocus() }
+            pageTo = null
+        }
+        return true
+    }
 
     Column(modifier) {
         val catName = when (sel) {
@@ -148,15 +171,13 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
                     modifier = Modifier.pageKeys { dir ->
                         // ⏪ / ⏩ : deux heures en arrière ou en avant, sans quitter la chaîne.
                         scrollDp = (scrollDp + dir * 2 * HOUR_DP).coerceIn(0f, xOf(horizon) - viewport)
-                        focused?.let { (ch, _) ->
-                            scope.launch {
-                                val t = origin + ((scrollDp + 40f) / HOUR_DP * 3600).toLong()
-                                pageTo = "${ch.id}@${vm.programsFor(ch).firstOrNull { it.end > t }?.start}"
-                                withFrameNanos { }; withFrameNanos { }
-                                runCatching { pageFocus.requestFocus() }
-                                pageTo = null
-                            }
-                        }
+                        moveTo(cursor.row, origin + ((scrollDp + 60f) / HOUR_DP * 3600).toLong())
+                    }.onPreviewKeyEvent { ev ->
+                        val dir = when (ev.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> return@onPreviewKeyEvent false }
+                        // Les chaînes sans programme à cette heure sont sautées ; en haut, on sort vers les boutons.
+                        val rows = if (dir < 0) cursor.row - 1 downTo 0 else cursor.row + 1..channels.lastIndex
+                        if (ev.type != KeyEventType.KeyDown) false
+                        else rows.any { moveTo(it, cursor.time) } || dir > 0
                     },
                 ) {
                     itemsIndexed(channels, key = { _, ch -> ch.id }) { row, ch ->
@@ -189,6 +210,11 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
                                             .onFocusChanged {
                                                 if (!it.isFocused) return@onFocusChanged
                                                 focused = ch to e
+                                                if (pageTo == null) {
+                                                    cursor.row = row
+                                                    val left = origin + ((scrollDp + 10f) / HOUR_DP * 3600).toLong()
+                                                    cursor.time = if (now in e.start until e.end) now else e.start.coerceAtLeast(minOf(left, e.end - 1))
+                                                }
                                                 // Fait défiler la grille pour garder l'émission visible.
                                                 val visibleW = minOf(w, viewport * 0.7f)
                                                 if (x + w < scrollDp + 90f) scrollDp = (x - 20f).coerceAtLeast(0f)
@@ -237,6 +263,8 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
         )
     }
 }
+
+private class GuideCursor { var row = 0; var time = 0L; var job: Job? = null }
 
 @Composable
 private fun TimeRuler(origin: Long, horizon: Long, scrollDp: Float, viewport: Float, now: Long) {

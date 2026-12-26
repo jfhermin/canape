@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -62,7 +63,7 @@ fun SportSection(vm: AppViewModel) {
                         contentPadding = PaddingValues(start = 4.dp, end = EdgeH, top = 4.dp, bottom = 4.dp)) {
                         itemsIndexed(live, key = { _, it -> "l${it.first.id}@${it.second.start}" }) { i, (ch, e) ->
                             ChannelCard(ch, e, now, if (i == 0) Modifier.focusRequester(first) else Modifier,
-                                title = e.title, sub = "${ch.name}, jusqu'à ${hhmm(e.end)}") { vm.watchChannel(ch) }
+                                title = e.title, sub = ch.name) { vm.watchChannel(ch) }
                         }
                     }
                 }
@@ -80,7 +81,7 @@ fun SportSection(vm: AppViewModel) {
                             .then(if (live.isEmpty() && g == 0 && i == 0) Modifier.focusRequester(first) else Modifier),
                         headline = { Text(e.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall) },
                         supporting = { SubText(ch.name) },
-                        leading = { Text(hhmm(e.start), style = MaterialTheme.typography.titleMedium) },
+                        leading = { Text(hhmm(e.start), style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(50.dp)) },
                         trailing = {
                             Icon(if (has) Icons.BellOn else Icons.Bell, if (has) "Rappel posé, OK pour le retirer" else "OK pour un rappel",
                                 Modifier.size(20.dp))

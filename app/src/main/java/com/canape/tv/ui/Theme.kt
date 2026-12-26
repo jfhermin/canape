@@ -89,9 +89,15 @@ fun AppTheme(content: @Composable () -> Unit) {
         ),
         typography = CanapeType,
     ) {
+        // Les champs de saisie viennent de Material 3 : même police que le reste.
+        val field = androidx.compose.material3.Typography()
+        androidx.compose.material3.MaterialTheme(
+            typography = field.copy(bodyLarge = CanapeType.bodyLarge, bodySmall = CanapeType.bodySmall),
+        ) {
         // Sans cela, le texte TV serait noir par défaut hors d'un Surface.
         CompositionLocalProvider(LocalContentColor provides TextMain) {
             Box(Modifier.fillMaxSize().background(Night)) { content() }
+        }
         }
     }
 }

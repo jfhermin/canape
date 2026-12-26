@@ -1,6 +1,7 @@
 package com.canape.tv.ui
 
 import android.app.Application
+import android.content.pm.PackageManager
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsNode
@@ -26,6 +27,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -39,11 +41,15 @@ class RemoteControlTest {
     private lateinit var vm: AppViewModel
 
     @Before fun start() {
+        // Comme sur une vraie Fire TV : change le défilement des listes au focus.
+        shadowOf(ApplicationProvider.getApplicationContext<Application>().packageManager)
+            .setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         Demo.installImages(ApplicationProvider.getApplicationContext())
         vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         rule.setContent { AppTheme { App(vm) } }
-        rule.waitUntil(10_000) { vm.screen.value != Screen.Loading }
+        // Laisse le démarrage normal se finir : sans playlist, il mène à l'écran de connexion.
+        runCatching { rule.waitUntil(5_000) { vm.screen.value != Screen.Loading } }
     }
 
     private fun demo() { rule.runOnUiThread { Demo.fill(vm) }; settle() }
@@ -126,7 +132,8 @@ class RemoteControlTest {
     @Test fun guide() {
         demo(); open(Section.GUIDE)
         assertTrue(focused(), focused().isNotEmpty()); shot("09-guide")
-        right(2); down(); shot("10-guide-a-venir")
+        right(2); val before = focused(); down(6); up(6); assertEquals(before, focused()) // aucune dérive
+        down(); shot("10-guide-a-venir")
         ok(); shot("11-guide-rappel")
         press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD); assertTrue(focused(), focused().isNotEmpty()); shot("12-guide-page")
         rule.runOnUiThread { vm.openSection(Section.GUIDE) }; settle()
@@ -135,7 +142,7 @@ class RemoteControlTest {
 
     @Test fun filmsEtSeries() {
         demo(); open(Section.MOVIES)
-        expect("La Dernière Marée"); down(); right(2); expect("Le Pont de verre"); shot("14-films")
+        expect("La Dernière Marée"); down(); right(2); expect("Minuit moins une"); shot("14-films")
         open(Section.SERIES); shot("15-series")
         ok(); settle(); shot("16-fiche-serie"); expect("Sous la digue")
         up(3); expect("Saison 1"); right(); shot("17-fiche-saison-2")
@@ -151,7 +158,7 @@ class RemoteControlTest {
     @Test fun reglages() {
         demo(); open(Section.SETTINGS); expect("Playlists"); shot("22-reglages")
         down(); shot("23-reglages-affichage")
-        right(); expect("Ouvrir sur la liste"); ok(); assertTrue(vm.global.value.startOnTv)
+        right(); up(2); expect("Ouvrir sur la liste"); ok(); assertTrue(vm.global.value.startOnTv)
         ok(); down(3); left(); expect("Lecture et affichage")
         down(); right(); ok(); shot("24-code-parental"); back()
         left(); down(); shot("25-reglages-rappels")

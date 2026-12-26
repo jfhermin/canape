@@ -1,6 +1,9 @@
 package com.canape.tv.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +56,7 @@ private data class Spotlight(
  * Accueil : reprendre en un appui. La première carte est la dernière chaîne regardée ;
  * dessous, les films et séries à finir, le sport en direct et les nouveautés.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun StartSection(vm: AppViewModel) {
     val channels by vm.homeChannels.collectAsStateWithLifecycle()
@@ -89,12 +95,21 @@ fun StartSection(vm: AppViewModel) {
             Text("Abonnement jusqu'au ${dayDate(it)}", color = Muted, style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = EdgeV, end = EdgeH))
         }
+        // La rangée survolée vient se ranger sous l'en-tête, titre compris ; à l'horizontale, défilement habituel.
+        val sideways = LocalBringIntoViewSpec.current
+        val titleHeight = with(LocalDensity.current) { 33.dp.toPx() }
+        val rowOnTop = remember(titleHeight) {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - titleHeight
+            }
+        }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rowOnTop) {
         LazyColumn(
             Modifier.fillMaxSize().padding(top = 214.dp),
-            contentPadding = PaddingValues(bottom = 40.dp),
+            contentPadding = PaddingValues(bottom = 80.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            shelf("channels", "Vos chaînes", channels, { it.id }) { i, ch ->
+            shelf(sideways, "channels", "Vos chaînes", channels, { it.id }) { i, ch ->
                 val e = remember(full, epg[ch.id], now) { current(ch) }
                 ChannelCard(ch, e, now,
                     Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier).onFocusChanged { f ->
@@ -106,31 +121,32 @@ fun StartSection(vm: AppViewModel) {
                     onLongClick = { vm.toggleFavorite(ch); vm.toast.value = if (ch.id in vm.prefs.value.favorites) "Ajoutée aux favoris" else "Retirée des favoris" },
                 ) { vm.watchChannel(ch) }
             }
-            shelf("resume", "À finir", resume, { it.key }) { _, p ->
+            shelf(sideways, "resume", "À finir", resume, { it.key }) { _, p ->
                 WideCard(p.title, p.subtitle ?: "Film", p.poster, p.fraction, Modifier.onFocusChanged { f ->
                     if (f.isFocused) spot = Spotlight(
                         "Reprendre", p.title,
-                        listOfNotNull(p.subtitle, "Il reste ${formatDuration(p.durationMs - p.positionMs)}").joinToString("  ·  "),
+                        listOfNotNull(p.subtitle, "Il reste ${formatRemaining(p.durationMs - p.positionMs)}").joinToString("  ·  "),
                         image = p.poster, progress = p.fraction,
                     )
                 }) { vm.resume(p) }
             }
-            shelf("sport", "Sport en direct", liveSport, { "${it.first.id}@${it.second.start}" }) { _, (ch, e) ->
+            shelf(sideways, "sport", "Sport en direct", liveSport, { "${it.first.id}@${it.second.start}" }) { _, (ch, e) ->
                 ChannelCard(ch, e, now, Modifier.onFocusChanged { f ->
                     if (f.isFocused) spot = channelSpot(ch, e, now, last = false)
                 }, title = e.title, sub = ch.name) { vm.watchChannel(ch) }
             }
-            shelf("movies", "Films ajoutés récemment", movies, { it.id }) { _, m ->
+            shelf(sideways, "movies", "Films ajoutés récemment", movies, { it.id }) { _, m ->
                 Box(Modifier.width(112.dp)) { PosterCard(PosterData(m.id, m.name, m.poster, m.rating?.let { "Note $it" }, null), Modifier.fillMaxWidth().onFocusChanged { f ->
                     if (f.isFocused) spot = Spotlight("Film", m.name, m.rating?.let { "Note $it" }.orEmpty(), image = m.poster)
                 }) { vm.openVod(m) } }
             }
-            shelf("series", "Séries mises à jour", series, { it.id }) { _, s ->
+            shelf(sideways, "series", "Séries mises à jour", series, { it.id }) { _, s ->
                 Box(Modifier.width(112.dp)) { PosterCard(PosterData(s.id, s.name, s.cover, s.year, null), Modifier.fillMaxWidth().onFocusChanged { f ->
                     if (f.isFocused) spot = Spotlight("Série", s.name,
                         listOfNotNull(s.year, s.rating?.let { "Note $it" }).joinToString("  ·  "), s.plot, s.cover)
                 }) { vm.openSeries(s) } }
             }
+        }
         }
     }
 }
@@ -142,18 +158,19 @@ private fun channelSpot(ch: LiveChannel, e: EpgEntry?, now: Long, last: Boolean)
     text = e?.description.orEmpty(), image = ch.logo, channel = ch.name, progress = e?.progress(now),
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 private fun <T> LazyListScope.shelf(
-    key: String, title: String, list: List<T>, id: (T) -> Any, card: @Composable (Int, T) -> Unit,
+    sideways: BringIntoViewSpec, key: String, title: String, list: List<T>, id: (T) -> Any, card: @Composable (Int, T) -> Unit,
 ) {
     if (list.isEmpty()) return
     item(key = key, contentType = "shelf") {
         Column {
             Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
-            LazyRow(
+            CompositionLocalProvider(LocalBringIntoViewSpec provides sideways) { LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 // Place pour le zoom de la carte survolée, et rangée qui file jusqu'au bord droit.
                 contentPadding = PaddingValues(start = 4.dp, end = EdgeH, top = 4.dp, bottom = 4.dp),
-            ) { itemsIndexed(list, key = { _, t -> id(t) }) { i, t -> card(i, t) } }
+            ) { itemsIndexed(list, key = { _, t -> id(t) }) { i, t -> card(i, t) } } }
         }
     }
 }

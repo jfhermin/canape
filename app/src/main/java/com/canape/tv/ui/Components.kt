@@ -298,10 +298,10 @@ fun CenteredMessage(title: String, detail: String? = null, modifier: Modifier = 
 fun PageTitle(text: String, modifier: Modifier = Modifier, detail: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(text, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false))
-        if (detail != null) Text(detail, color = Muted, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(text, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, color = Muted, maxLines = 1, style = MaterialTheme.typography.bodyMedium)
+        }
         actions()
     }
 }

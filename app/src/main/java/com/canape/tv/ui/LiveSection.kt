@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,10 +116,12 @@ fun CategoryColumn(
                         onLongClick = cat?.let { { actionsFor = it } },
                         headline = {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.icon?.let { Icon(it, null, Modifier.size(18.dp)) }
+                                if (cat == null) row.icon?.let { Icon(it, null, Modifier.size(18.dp)) }
                                 Text(row.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                             }
                         },
+                        // Cadenas et épingle à droite : les noms restent alignés.
+                        trailing = if (cat != null && row.icon != null) ({ Icon(row.icon, null, Modifier.size(16.dp)) }) else null,
                         modifier = (if (i == selectedIndex) Modifier.focusRequester(current) else Modifier)
                             .onFocusChanged { if (it.isFocused && !locked && row.key != selected) onSelect(row.key) },
                         minHeight = 36.dp,
@@ -302,24 +305,32 @@ private fun ChannelHeader(vm: AppViewModel, channel: LiveChannel, preview: Boole
         }
         Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).background(Panel)) {
             LogoImage(channel.logo, channel.name, Modifier.padding(40.dp))
-            if (global.previewOnHover && premium && preview) Preview(vm, channel)
+            if (global.previewOnHover && premium && preview) Preview(vm, channel) {
+                Box(Modifier.fillMaxSize().background(Panel)) { LogoImage(channel.logo, channel.name, Modifier.padding(40.dp)) }
+            }
         }
     }
 }
 
 /** Mini-aperçu : la chaîne survolée démarre après 1,2 s (même lecteur, donc pas de connexion en plus). */
 @Composable
-private fun Preview(vm: AppViewModel, channel: LiveChannel) {
+private fun Preview(vm: AppViewModel, channel: LiveChannel, waiting: @Composable () -> Unit) {
+    val ready by vm.playerManager.readyCount.collectAsStateWithLifecycle()
+    var readyBefore by remember(channel.id) { mutableIntStateOf(ready) }
     var started by remember(channel.id) { mutableStateOf(false) }
     LaunchedEffect(channel.id) {
         kotlinx.coroutines.delay(1_200)
+        readyBefore = vm.playerManager.readyCount.value
         vm.preview(channel)
         started = true
     }
     DisposableEffect(Unit) { onDispose { vm.stopPreview() } }
-    if (started) AndroidView(
+    if (!started) return
+    AndroidView(
         factory = { ctx -> PlayerView(ctx).apply { useController = false; isFocusable = false; player = vm.playerManager.player } },
         onRelease = { it.player = null },
         modifier = Modifier.fillMaxSize(),
     )
+    // Le logo reste affiché jusqu'à la première image, plutôt qu'un rectangle noir.
+    if (ready == readyBefore) waiting()
 }
