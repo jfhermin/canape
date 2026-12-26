@@ -15,8 +15,8 @@ android {
         applicationId = "com.canape.tv"
         minSdk = 25          // Fire OS 6 et plus (toutes les Fire TV encore à jour)
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 9
+        versionName = "0.9.0"
     }
 
     // Signature stable : la clé vit dans app/signing/ (dépôt privé, choix de Jeff).
@@ -63,6 +63,14 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    testOptions {
+        // Tests d'interface sur JVM (Robolectric) : ils pilotent l'app à la télécommande et prennent des captures.
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("roborazzi.test.record", "true")
+            it.maxHeapSize = "3g"
+        }
+    }
     lint {
         abortOnError = true
         checkReleaseBuilds = true
@@ -100,4 +108,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("net.sf.kxml:kxml2:2.3.0") // XmlPullParser hors Android
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.39.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

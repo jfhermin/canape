@@ -1,5 +1,17 @@
 package com.canape.tv.ui
 
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.key
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Brush
+import androidx.tv.material3.Icon
+import com.canape.tv.data.Episode
+import com.canape.tv.data.WatchProgress
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,13 +22,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,19 +43,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import com.canape.tv.AppViewModel
 import com.canape.tv.data.Series
 
 /** Fiche d'une série : affiche, résumé, saisons et épisodes avec leur progression. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SeriesDetailScreen(vm: AppViewModel, series: Series) {
     val info by vm.seriesInfo.collectAsStateWithLifecycle()
@@ -63,66 +71,93 @@ fun SeriesDetailScreen(vm: AppViewModel, series: Series) {
     var seasonIndex by remember(series.id, startSeason) { mutableIntStateOf(startSeason) }
     val resumeReq = remember { FocusRequester() }
 
-    Row(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 32.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-        Column(Modifier.width(240.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(PanelHigh)) {
-                AsyncImage(series.cover, series.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    val seasonReq = remember { FocusRequester() }
+
+    Box(Modifier.fillMaxSize()) {
+        // L'affiche, agrandie et très assombrie, donne la couleur de l'écran.
+        AsyncImage(series.cover, null, contentScale = ContentScale.Crop, alpha = 0.16f, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Night)))
+        Row(Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, top = EdgeV + 6.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            Column(Modifier.width(250.dp)) {
+                Box(Modifier.width(150.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(PanelHigh)) {
+                    AsyncImage(series.cover, series.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Text(series.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 14.dp))
+                Text(listOfNotNull(series.year, series.rating?.let { "Note $it" }).joinToString("  ·  "),
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
+                if (series.plot.isNotBlank()) {
+                    Text(series.plot, color = Muted, maxLines = 7, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Text(series.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2)
-            Text(listOfNotNull(series.year, series.rating?.let { "★ $it" }).joinToString("  "), color = Accent)
-            if (series.plot.isNotBlank()) {
-                Text(series.plot, color = Muted, maxLines = 7, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            when {
-                info == null && error == null -> CenteredMessage("Chargement des épisodes…")
-                seasons.isEmpty() -> CenteredMessage(error ?: "Aucun épisode disponible.")
-                else -> {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(seasons.size) { i ->
-                            Surface(
-                                onClick = { seasonIndex = i },
-                                modifier = Modifier.onFocusChanged { if (it.isFocused) seasonIndex = i },
-                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                                colors = ClickableSurfaceDefaults.colors(
-                                    containerColor = if (i == seasonIndex) AccentSoft else Color.Transparent,
-                                    contentColor = if (i == seasonIndex) Accent else TextMain,
-                                    focusedContainerColor = Accent, focusedContentColor = OnAccent,
-                                ),
-                            ) { Text("Saison ${seasons[i].first}", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                when {
+                    info == null && error == null -> CenteredMessage("Chargement des épisodes…")
+                    seasons.isEmpty() -> CenteredMessage(error ?: "Aucun épisode disponible.")
+                    else -> {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            // En remontant des épisodes, on retrouve la saison ouverte.
+                            modifier = Modifier.focusProperties { enter = { seasonReq } }.focusGroup(),
+                            state = rememberLazyListState(startSeason),
+                        ) {
+                            items(seasons.size) { i ->
+                                TvButton(
+                                    "Saison ${seasons[i].first}", selected = i == seasonIndex,
+                                    modifier = (if (i == seasonIndex) Modifier.focusRequester(seasonReq) else Modifier)
+                                        .onFocusChanged { if (it.isFocused) seasonIndex = i },
+                                ) { seasonIndex = i }
+                            }
                         }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    val episodes = seasons.getOrNull(seasonIndex)?.second.orEmpty()
-                    val resumeIndex = episodes.indexOfFirst { "episode:${it.id}" == lastWatched?.key }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(episodes, key = { it.id }) { ep ->
-                            val p = byKey["episode:${ep.id}"]
-                            CanapeListItem(
-                                selected = "episode:${ep.id}" == lastWatched?.key,
-                                onClick = { vm.playEpisode(series, ep) },
-                                modifier = if (ep == episodes.getOrNull(resumeIndex.coerceAtLeast(0))) Modifier.focusRequester(resumeReq) else Modifier,
-                                leading = { Text("${ep.number}", modifier = Modifier.width(32.dp), fontWeight = FontWeight.Bold) },
-                                headline = { Text(ep.title.ifBlank { "Épisode ${ep.number}" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supporting = {
-                                    Column {
-                                        val meta = listOfNotNull(
-                                            if (ep.durationSec > 0) "${ep.durationSec / 60} min" else null,
-                                            when { p == null -> null; !p.isResumable && p.fraction > 0.9f -> "Vu"; p.isResumable -> "Reprendre à ${formatDuration(p.positionMs)}"; else -> null },
-                                        ).joinToString(" · ")
-                                        if (meta.isNotEmpty()) Text(meta, maxLines = 1)
-                                        if (p != null && p.fraction > 0.01f) ProgressLine(p.fraction, Modifier.padding(top = 4.dp).width(240.dp))
+                        Spacer(Modifier.height(14.dp))
+                        val episodes = seasons.getOrNull(seasonIndex)?.second.orEmpty()
+                        val resumeIndex = episodes.indexOfFirst { "episode:${it.id}" == lastWatched?.key }.coerceAtLeast(0)
+                        key(seasonIndex) {
+                            LazyColumn(state = rememberLazyListState((resumeIndex - 2).coerceAtLeast(0)),
+                                contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                itemsIndexed(episodes, key = { _, ep -> ep.id }) { i, ep ->
+                                    val p = byKey["episode:${ep.id}"]
+                                    EpisodeRow(ep, p, last = "episode:${ep.id}" == lastWatched?.key,
+                                        modifier = if (i == resumeIndex) Modifier.focusRequester(resumeReq) else Modifier) {
+                                        vm.playEpisode(series, ep)
                                     }
-                                },
-                            )
+                                }
+                            }
                         }
+                        LaunchedEffect(series.id, seasons.size) { withFrameNanos { }; runCatching { resumeReq.requestFocus() } }
                     }
-                    LaunchedEffect(series.id, seasons.size) { withFrameNanos { }; runCatching { resumeReq.requestFocus() } }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun EpisodeRow(ep: Episode, p: WatchProgress?, last: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val seen = p != null && !p.isResumable && p.fraction > 0.9f
+    CanapeListItem(
+        selected = last,
+        onClick = onClick,
+        modifier = modifier,
+        minHeight = 48.dp,
+        leading = { Text("${ep.number}", modifier = Modifier.width(26.dp), style = MaterialTheme.typography.titleMedium) },
+        headline = {
+            Text(ep.title.ifBlank { "Épisode ${ep.number}" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall)
+        },
+        supporting = {
+            val meta = listOfNotNull(
+                if (ep.durationSec > 0) "${ep.durationSec / 60} min" else null,
+                if (p?.isResumable == true) "reprendre à ${formatDuration(p.positionMs)}" else null,
+            ).joinToString("  ·  ")
+            if (meta.isNotEmpty()) SubText(meta)
+            if (p?.isResumable == true) ProgressLine(p.fraction, Modifier.padding(top = 4.dp).width(240.dp), height = 3.dp)
+        },
+        trailing = {
+            if (seen) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SubText("Vu"); Icon(Icons.Check, null, Modifier.size(18.dp))
+            } else Icon(Icons.Play, null, Modifier.size(20.dp))
+        },
+    )
 }

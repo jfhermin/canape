@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -58,7 +59,8 @@ sealed interface Screen {
 }
 
 enum class Section(val label: String) {
-    LIVE("TV"), GUIDE("Guide"), SPORT("Sport"), MOVIES("Films"), SERIES("Séries"), SEARCH("Recherche"), SETTINGS("⚙")
+    SEARCH("Recherche"), HOME("Accueil"), LIVE("TV en direct"), GUIDE("Guide"), SPORT("Sport"),
+    MOVIES("Films"), SERIES("Séries"), SETTINGS("Réglages")
 }
 
 const val FAVORITES = "__favoris__"
@@ -101,7 +103,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val playerManager = PlayerManager(app, http)
 
     val screen = MutableStateFlow<Screen>(Screen.Loading)
-    val section = MutableStateFlow(Section.LIVE)
+    val section = MutableStateFlow(Section.HOME)
     val busy = MutableStateFlow(false)
     val loginError = MutableStateFlow<String?>(null)
     val loadError = MutableStateFlow<String?>(null)
@@ -143,7 +145,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (cat == null || !isLocked(kind, cat)) { action(); return }
         if (global.value.pinHash == null) {
             // Pas encore de code : on demande d'en créer un avant d'ouvrir une catégorie adulte.
-            toast.value = "Créez d'abord un code parental dans ⚙ Réglages"
+            toast.value = "Créez d'abord un code parental dans Réglages"
             return
         }
         pinRequest.value = { unlocked += "$kind:${cat.id}"; action() }
@@ -185,7 +187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleLocked(kind: String, id: String) {
         val k = "$kind:$id"
         val apply = { updatePrefs { p -> p.copy(lockedCategories = if (k in p.lockedCategories) p.lockedCategories - k else p.lockedCategories + k) } }
-        if (global.value.pinHash == null) { toast.value = "Créez d'abord un code parental dans ⚙ Réglages"; return }
+        if (global.value.pinHash == null) { toast.value = "Créez d'abord un code parental dans Réglages"; return }
         // Retirer un verrou demande le code.
         if (k in prefs.value.lockedCategories) pinRequest.value = { apply() } else apply()
     }
@@ -279,6 +281,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val seriesInfo = MutableStateFlow<SeriesInfo?>(null)
     val seriesInfoError = MutableStateFlow<String?>(null)
 
+    // ---------------- Accueil
+    /** Catégories verrouillées, sans tenir compte des déverrouillages : l'accueil ne montre jamais leur contenu. */
+    private fun lockedIds(kind: String, cats: List<Category>, p: ProfilePrefs, g: GlobalPrefs): Set<String> =
+        cats.filter { c ->
+            val key = "$kind:${c.id}"
+            key in p.lockedCategories || key in p.hiddenCategories || (g.lockAdult && Smart.isAdultCategory(c.name))
+        }.map { it.id }.toSet()
+
+    /** Vos chaînes : la dernière regardée, puis « Pour vous », puis les favoris ; à défaut, le début de la liste. */
+    val homeChannels: StateFlow<List<LiveChannel>> =
+        combine(allChannels, rawLiveCategories, prefs, global, premium) { list, cats, p, g, prem ->
+            val locked = lockedIds("live", cats, p, g)
+            val open = list.filter { it.categoryId !in locked }
+            val byId = open.associateBy { it.id }
+            val forYou = if (prem) Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) else emptyList()
+            val mine = (listOfNotNull(p.lastChannelId) + forYou + p.favorites).distinct().mapNotNull { byId[it] }
+            (if (mine.size >= 4) mine else (mine + open.take(12)).distinctBy { it.id }).take(20)
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Films et séries à finir (un seul épisode par série), hors catégories verrouillées. */
+    val continueWatching: StateFlow<List<WatchProgress>> =
+        combine(progress, combine(allVod, rawVodCategories) { a, b -> a to b },
+            combine(allSeries, rawSeriesCategories) { a, b -> a to b }, prefs, global) { prog, (vods, vodCats), (sers, serCats), p, g ->
+            val lockedVod = lockedIds("vod", vodCats, p, g)
+            val lockedSer = lockedIds("series", serCats, p, g)
+            val okVod = vods.filter { it.categoryId !in lockedVod }.map { "movie:${it.id}" }.toSet()
+            val okSer = sers.filter { it.categoryId !in lockedSer }.map { it.id }.toSet()
+            prog.filter { it.isResumable && (it.key in okVod || it.seriesId in okSer) }
+                .distinctBy { it.seriesId?.let { id -> "series:$id" } ?: it.key }.take(20)
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val recentMovies: StateFlow<List<VodItem>> = combine(allVod, rawVodCategories, prefs, global) { list, cats, p, g ->
+        val locked = lockedIds("vod", cats, p, g)
+        list.filter { it.categoryId !in locked && it.poster != null }.sortedByDescending { it.added ?: 0 }.take(20)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val recentSeries: StateFlow<List<Series>> = combine(allSeries, rawSeriesCategories, prefs, global) { list, cats, p, g ->
+        val locked = lockedIds("series", cats, p, g)
+        list.filter { it.categoryId !in locked && it.cover != null }.sortedByDescending { it.updated ?: 0 }.take(20)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Reprend un film là où il s'était arrêté, ou ouvre la fiche de la série sur le bon épisode. */
+    fun resume(p: WatchProgress) {
+        val sid = p.seriesId
+        if (sid != null) allSeries.value.firstOrNull { it.id == sid }?.let(::openSeries)
+        else allVod.value.firstOrNull { "movie:${it.id}" == p.key }?.let(::openVod)
+    }
+
     // ---------------- Guide
     /** Guide court (en cours + à suivre) par identifiant de chaîne. */
     val epg = MutableStateFlow<Map<Int, List<EpgEntry>>>(emptyMap())
@@ -317,7 +367,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             p.copy(reminders = if (exists) p.reminders.filterNot { it.channelId == ch.id && it.start == e.start }
             else p.reminders + Reminder(ch.id, ch.name, e.title, e.start, e.end))
         }
-        toast.value = if (exists) "Rappel retiré" else "🔔 Rappel : « ${e.title} » à ${clock(e.start)}"
+        toast.value = if (exists) "Rappel retiré" else "Rappel posé : « ${e.title} » à ${clock(e.start)}"
     }
 
     fun removeReminder(r: Reminder) = updatePrefs { p -> p.copy(reminders = p.reminders - r) }
@@ -343,8 +393,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Dernière chaîne regardée : sert à replacer le focus au retour et au démarrage. */
     val lastChannelId = MutableStateFlow<Int?>(null)
-    /** Demande à la liste des chaînes de reprendre le focus (démarrage, retour du lecteur). */
+    /** Demande à l'écran affiché de prendre le focus (démarrage, choix dans le menu, retour du lecteur). */
     val restoreFocus = MutableStateFlow(true)
+    /** Dernière affiche survolée par rubrique (« vod », « series ») : on y revient après la lecture. */
+    val lastPoster = mutableMapOf<String, Int>()
+
+    /** Ouvre une rubrique du menu et y place le focus. */
+    fun openSection(s: Section) { section.value = s; restoreFocus.value = true }
+
+    fun setStartOnTv(on: Boolean) = updateGlobal { it.copy(startOnTv = on) }
 
     // ---------------- Télécommande web (téléphone)
     private var webRemote: WebRemote? = null
@@ -435,6 +492,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectedLiveCategory.value = if (prefs.value.favorites.isNotEmpty()) FAVORITES else null
         client = XtreamClient(http, creds)
         restoreFocus.value = true
+        section.value = if (global.value.startOnTv) Section.LIVE else Section.HOME
         screen.value = Screen.Home
         loadContent()
     }
@@ -448,7 +506,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         selectedLiveCategory.value = null; selectedVodCategory.value = null; selectedSeriesCategory.value = null
         epg.value = emptyMap(); epgFetchedAt.clear(); fullEpg.value = emptyMap(); guideStatus.value = null
         searchResults.value = SearchResults(); searchQuery.value = ""
-        unlocked.clear()
+        unlocked.clear(); lastPoster.clear()
         loadError.value = null
     }
 
@@ -462,7 +520,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (profiles.value.isNotEmpty() && !premium.value) { premiumPrompt.value = "Plusieurs playlists"; return }
         loginError.value = null; screen.value = Screen.Login(adding = true) }
 
-    fun cancelLogin() { if (client != null) screen.value = Screen.Home }
+    fun cancelLogin() { if (client != null) { restoreFocus.value = true; screen.value = Screen.Home } }
 
     fun login(server: String, username: String, password: String) {
         if (busy.value) return
@@ -722,7 +780,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return eps.getOrNull(i + 1)?.let { s to it }
     }
 
-    fun backFromSeries() { screen.value = Screen.Home }
+    fun backFromSeries() { restoreFocus.value = true; screen.value = Screen.Home }
 
     fun canReplay(channel: LiveChannel, e: EpgEntry): Boolean {
         val now = System.currentTimeMillis() / 1000
@@ -778,10 +836,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Retient la recherche en cours quand elle a servi à ouvrir quelque chose. */
+    fun rememberSearch() {
+        val q = searchQuery.value.trim()
+        if (q.length >= 2) updatePrefs { p ->
+            p.copy(recentSearches = (listOf(q) + p.recentSearches.filterNot { it.equals(q, ignoreCase = true) }).take(6))
+        }
+    }
+
+    fun clearRecentSearches() = updatePrefs { it.copy(recentSearches = emptyList()) }
+
     /** Recherche envoyée depuis le téléphone. */
     fun remoteSearch(q: String) {
         if (screen.value !is Screen.Home) backToHome()
-        section.value = Section.SEARCH
+        openSection(Section.SEARCH)
         search(q)
     }
 
@@ -815,6 +883,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun backToHome() {
         playerManager.stop()
         currentLiveId = null
+        restoreFocus.value = true
+        screen.value = Screen.Home
+    }
+
+    /** Remplit l'app sans serveur, pour les tests d'interface (retiré des versions publiées par R8). */
+    internal fun showDemo(
+        cats: List<Category>, chans: List<LiveChannel>, guide: Map<String, List<EpgEntry>>,
+        movieCats: List<Category>, movies: List<VodItem>, seriesCats: List<Category>, shows: List<Series>,
+        infos: Map<Int, SeriesInfo>, watched: List<WatchProgress>, p: ProfilePrefs,
+    ) {
+        prefs.value = p
+        rawLiveCategories.value = cats; allChannels.value = chans; fullEpg.value = guide
+        rawVodCategories.value = movieCats; allVod.value = movies
+        rawSeriesCategories.value = seriesCats; allSeries.value = shows; seriesInfoCache.putAll(infos)
+        progress.value = watched
+        lastChannelId.value = p.lastChannelId
         restoreFocus.value = true
         screen.value = Screen.Home
     }

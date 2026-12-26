@@ -45,6 +45,7 @@ data class ProfilePrefs(
     val reminders: List<Reminder> = emptyList(),
     val watchStats: Map<String, Int> = emptyMap(),    // « idChaîne@heure » → nombre de visionnages
     val failedChannels: Map<Int, Long> = emptyMap(),  // idChaîne → dernier échec (s)
+    val recentSearches: List<String> = emptyList(),
 )
 
 /** Réglages communs à toutes les playlists. */
@@ -55,6 +56,7 @@ data class GlobalPrefs(
     val previewOnHover: Boolean = true,
     val webRemote: Boolean = false,
     val hideFailedChannels: Boolean = false,
+    val startOnTv: Boolean = false,                   // au lancement : liste des chaînes plutôt que l'accueil
 )
 
 class SettingsStore(private val context: Context) {
