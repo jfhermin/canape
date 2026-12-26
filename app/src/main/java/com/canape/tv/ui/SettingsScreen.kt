@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -124,6 +126,7 @@ fun SettingsSection(vm: AppViewModel, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDelete: () -> Unit, onNewPin: () -> Unit) {
     val profiles by vm.profiles.collectAsStateWithLifecycle()
@@ -141,21 +144,36 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
         if (global.pinHash == null) action() else vm.pinRequest.value = action
     }
 
-    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // On entre toujours par la première ligne : pas de réglage sensible activé par un OK de trop.
+    val entry = remember { FocusRequester() }
+    val entryIndex = when (page) {
+        Page.PLAYLISTS, Page.PARENTAL, Page.SLEEP, Page.PHONE, Page.CONTENT -> 1
+        Page.DISPLAY -> 0
+        Page.REMINDERS -> if (prefs.reminders.isEmpty()) -1 else 1
+        Page.PREMIUM, Page.ABOUT -> -1
+    }
+    val state = rememberLazyListState()
+    val enterPage = Modifier.focusProperties {
+        enter = { from ->
+            if (from == FocusDirection.Right && state.layoutInfo.visibleItemsInfo.any { it.index == entryIndex }) entry else FocusRequester.Default
+        }
+    }.focusGroup()
+
+    LazyColumn(modifier.then(enterPage), state = state, contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         when (page) {
             Page.PLAYLISTS -> {
                 note("Chaque playlist garde ses favoris, ses catégories, ses rappels et ses reprises.")
-                items(profiles, key = { it.id }) { p ->
+                itemsIndexed(profiles, key = { _, it -> it.id }) { i, p ->
                     val on = p.id == active?.id
                     Setting(p.name, if (!on) "OK pour l'ouvrir" else account?.expiresAt?.let { "Ouverte, abonnement jusqu'au ${dayDate(it)}" } ?: "Ouverte",
-                        Icons.Playlist, checked = on) { vm.switchProfile(p) }
+                        Icons.Playlist, checked = on, entry = entry.takeIf { i == 0 }) { vm.switchProfile(p) }
                 }
-                item { Setting("Ajouter une playlist", null, Icons.Add) { vm.startAddingPlaylist() } }
+                item { Setting("Ajouter une playlist", null, Icons.Add, entry = entry.takeIf { profiles.isEmpty() }) { vm.startAddingPlaylist() } }
                 if (active != null) item { Setting("Supprimer « ${active?.name.orEmpty()} »", "Une confirmation est demandée", Icons.Delete, onClick = onDelete) }
             }
             Page.DISPLAY -> {
                 item {
-                    Setting("Ouvrir sur la liste des chaînes", "Sinon, l'app s'ouvre sur l'accueil", toggle = global.startOnTv) {
+                    Setting("Ouvrir sur la liste des chaînes", "Sinon, l'app s'ouvre sur l'accueil", toggle = global.startOnTv, entry = entry) {
                         vm.setStartOnTv(!global.startOnTv)
                     }
                 }
@@ -185,7 +203,7 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
             Page.PARENTAL -> {
                 note(if (global.pinHash == null) "Créez un code pour pouvoir verrouiller des catégories."
                     else "Pour verrouiller une catégorie : appui long sur OK dans la liste des catégories.")
-                item { Setting(if (global.pinHash == null) "Créer un code" else "Changer le code", "4 chiffres", Icons.Lock) { requirePin(onNewPin) } }
+                item { Setting(if (global.pinHash == null) "Créer un code" else "Changer le code", "4 chiffres", Icons.Lock, entry = entry) { requirePin(onNewPin) } }
                 if (global.pinHash != null) item { Setting("Supprimer le code", null, Icons.LockOpen) { requirePin { vm.setPin(null) } } }
                 item {
                     Setting("Verrouiller les catégories adultes", "Repérées automatiquement par leur nom", toggle = global.lockAdult) {
@@ -196,25 +214,25 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
             Page.REMINDERS -> {
                 note(if (prefs.reminders.isEmpty()) "Aucun rappel. Dans le Guide ou le Sport, faites OK sur une émission à venir."
                     else "OK pour retirer un rappel.")
-                items(prefs.reminders.sortedBy { it.start }, key = { "${it.channelId}@${it.start}" }) { r ->
-                    Setting(r.title, "${dayName(r.start)} ${hhmm(r.start)}, ${r.channelName}", Icons.BellOn) { vm.removeReminder(r) }
+                itemsIndexed(prefs.reminders.sortedBy { it.start }, key = { _, it -> "${it.channelId}@${it.start}" }) { i, r ->
+                    Setting(r.title, "${dayName(r.start)} ${hhmm(r.start)}, ${r.channelName}", Icons.BellOn, entry = entry.takeIf { i == 0 }) { vm.removeReminder(r) }
                 }
             }
             Page.SLEEP -> {
                 note(sleepAt?.let { "Arrêt de la lecture prévu à ${hhmm(it / 1000)}." } ?: "Arrête la lecture au bout du temps choisi.")
-                items(listOf(30, 60, 90, 120)) { m -> Setting("$m minutes", null, Icons.Sleep) { vm.setSleepTimer(m) } }
+                items(listOf(30, 60, 90, 120)) { m -> Setting("$m minutes", null, Icons.Sleep, entry = entry.takeIf { m == 30 }) { vm.setSleepTimer(m) } }
                 if (sleepAt != null) item { Setting("Désactiver la minuterie", null, Icons.Close) { vm.setSleepTimer(null) } }
             }
             Page.PHONE -> {
                 note("Tapez vos recherches et ajoutez une playlist avec le clavier du téléphone, sauvegardez et restaurez vos réglages.")
                 item {
                     Setting("Télécommande sur le téléphone", remote?.let { "Sur le même Wi-Fi, ouvrez $it" } ?: "Désactivée",
-                        toggle = global.webRemote) { vm.setWebRemote(!global.webRemote) }
+                        toggle = global.webRemote, entry = entry) { vm.setWebRemote(!global.webRemote) }
                 }
             }
             Page.CONTENT -> {
                 note("Les listes se mettent à jour à chaque lancement, le guide toutes les 12 heures.")
-                item { Setting(if (loading) "Actualisation en cours…" else "Actualiser chaînes, films et séries", null, Icons.Refresh) { vm.refresh() } }
+                item { Setting(if (loading) "Actualisation en cours…" else "Actualiser chaînes, films et séries", null, Icons.Refresh, entry = entry) { vm.refresh() } }
                 item { Setting("Retélécharger le guide", null, Icons.Guide) { vm.refreshGuide() } }
             }
             Page.PREMIUM -> {
@@ -255,10 +273,12 @@ private fun LazyListScope.note(text: String) = item {
 @Composable
 private fun Setting(
     title: String, detail: String?, icon: ImageVector? = null, value: String? = null,
-    toggle: Boolean? = null, checked: Boolean = false, onClick: () -> Unit,
+    toggle: Boolean? = null, checked: Boolean = false,
+    entry: FocusRequester? = null, onClick: () -> Unit,
 ) {
     CanapeListItem(
         selected = checked, onClick = onClick, minHeight = 50.dp,
+        modifier = if (entry != null) Modifier.focusRequester(entry) else Modifier,
         headline = { Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supporting = detail?.let { { SubText(it) } },
         leading = icon?.let { { Icon(it, null, Modifier.size(22.dp)) } },

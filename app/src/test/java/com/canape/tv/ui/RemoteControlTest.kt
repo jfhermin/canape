@@ -158,9 +158,9 @@ class RemoteControlTest {
     @Test fun reglages() {
         demo(); open(Section.SETTINGS); expect("Playlists"); shot("22-reglages")
         down(); shot("23-reglages-affichage")
-        right(); up(2); expect("Ouvrir sur la liste"); ok(); assertTrue(vm.global.value.startOnTv)
+        right(); expect("Ouvrir sur la liste"); ok(); assertTrue(vm.global.value.startOnTv)
         ok(); down(3); left(); expect("Lecture et affichage")
-        down(); right(); ok(); shot("24-code-parental"); back()
+        down(); right(); expect("Créer un code"); ok(); shot("24-code-parental"); back()
         left(); down(); shot("25-reglages-rappels")
         down(4); shot("26-reglages-premium")
     }

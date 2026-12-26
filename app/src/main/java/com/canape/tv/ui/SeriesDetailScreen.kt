@@ -149,7 +149,7 @@ private fun EpisodeRow(ep: Episode, p: WatchProgress?, last: Boolean, modifier: 
         supporting = {
             val meta = listOfNotNull(
                 if (ep.durationSec > 0) "${ep.durationSec / 60} min" else null,
-                if (p?.isResumable == true) "reprendre à ${formatDuration(p.positionMs)}" else null,
+                if (p?.isResumable == true) "il reste ${formatRemaining(p.durationMs - p.positionMs)}" else null,
             ).joinToString("  ·  ")
             if (meta.isNotEmpty()) SubText(meta)
             if (p?.isResumable == true) ProgressLine(p.fraction, Modifier.padding(top = 4.dp).width(240.dp), height = 3.dp)

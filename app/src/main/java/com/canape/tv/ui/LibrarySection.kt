@@ -78,7 +78,7 @@ fun SeriesSection(vm: AppViewModel, modifier: Modifier) {
     val progress by vm.progress.collectAsStateWithLifecycle()
     val posters = remember(items) {
         items.map {
-            PosterData(it.id, it.name, it.cover, listOfNotNull(it.year, it.rating?.let { r -> "Note $r" }).joinToString("  ·  ").ifEmpty { null }, null)
+            PosterData(it.id, it.name, it.cover, it.year, null, it.rating?.let { r -> "Note $r" })
         }
     }
 
@@ -97,7 +97,8 @@ fun SeriesSection(vm: AppViewModel, modifier: Modifier) {
     }
 }
 
-data class PosterData(val id: Int, val name: String, val image: String?, val caption: String?, val progress: Float?)
+data class PosterData(val id: Int, val name: String, val image: String?, val caption: String?, val progress: Float?,
+    val detail: String? = null)
 
 /** Grille d'affiches. Le titre complet de l'affiche survolée est toujours écrit en haut. */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -116,8 +117,11 @@ private fun PosterGrid(
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(40.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(focused?.name.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(focused?.name.orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                focused?.let { f -> (f.detail ?: f.caption)?.let { Text(it, maxLines = 1, style = MaterialTheme.typography.bodyMedium) } }
+            }
             Text(count, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp))
         }
         LazyVerticalGrid(

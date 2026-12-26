@@ -187,7 +187,7 @@ fun LivePlayerScreen(vm: AppViewModel, channelId: Int) {
         toast?.let { Pill(it, Modifier.align(Alignment.TopCenter).padding(top = 32.dp)) }
 
         AnimatedVisibility(
-            visible = showInfo && !showList,
+            visible = showInfo && !showList && menu == null,
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {

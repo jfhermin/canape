@@ -69,7 +69,7 @@ fun ActionSheet(title: String, actions: List<SheetAction>, onDismiss: () -> Unit
         SideEffect { window?.setDimAmount(0.4f) }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
             Column(
-                Modifier.width(372.dp).fillMaxHeight().background(OverVideo)
+                Modifier.width(372.dp).fillMaxHeight().background(Night)
                     .padding(start = 20.dp, end = EdgeH - 12.dp, top = EdgeV + 8.dp, bottom = 20.dp),
             ) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
