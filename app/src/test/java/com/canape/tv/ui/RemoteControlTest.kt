@@ -22,6 +22,7 @@ import com.canape.tv.data.SettingsStore
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -93,7 +94,11 @@ class RemoteControlTest {
     @OptIn(ExperimentalRoborazziApi::class)
     private fun shot(name: String) { captureScreenRoboImage("build/captures/$name.png") }
 
-    private fun open(s: Section) { rule.runOnUiThread { vm.openSection(s) }; settle() }
+    private fun open(s: Section) {
+        rule.runOnUiThread { vm.openSection(s) }; settle()
+        assertEquals(Screen.Home, vm.screen.value) // jamais un test réussi sur l'écran de connexion
+        assertEquals(s, vm.section.value)
+    }
 
     @Test fun accueil() {
         demo()
@@ -133,7 +138,8 @@ class RemoteControlTest {
         assertTrue(focused(), focused().isNotEmpty()); shot("09-guide")
         right(2); val before = focused(); down(6); up(6); assertEquals(before, focused()) // aucune dérive
         down(); shot("10-guide-a-venir")
-        ok(); shot("11-guide-rappel")
+        val asked = vm.prefs.value.reminders
+        ok(); shot("11-guide-rappel"); assertNotEquals(asked, vm.prefs.value.reminders)
         press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD); assertTrue(focused(), focused().isNotEmpty()); shot("12-guide-page")
         rule.runOnUiThread { vm.openSection(Section.GUIDE) }; settle()
         up(6); shot("13-guide-boutons")
