@@ -35,17 +35,25 @@ class ProgressStore(private val file: File) {
 
     @Synchronized fun all(): List<WatchProgress> = items.values.sortedByDescending { it.updatedAt }
 
-    @Synchronized fun put(p: WatchProgress) {
-        items[p.key] = p
-        // On garde les 300 plus récents.
-        if (items.size > 300) all().drop(300).forEach { items.remove(it.key) }
+    fun put(p: WatchProgress) = putAll(listOf(p))
+
+    /** Seule la mise à jour en mémoire est verrouillée : l'affichage n'attend jamais l'écriture sur le disque. */
+    fun putAll(list: List<WatchProgress>) {
+        synchronized(this) {
+            list.forEach { items[it.key] = it }
+            // On garde les 300 plus récents.
+            if (items.size > 300) all().drop(300).forEach { items.remove(it.key) }
+        }
         save()
     }
 
-    @Synchronized fun clear() { items.clear(); file.delete() }
+    fun clear() = synchronized(disk) { synchronized(this) { items.clear() }; file.delete(); Unit }
 
-    private fun save() {
-        val arr = JsonArray(items.values.map { p ->
+    private val disk = Any()
+
+    private fun save() = synchronized(disk) {
+        val snapshot = synchronized(this) { items.values.toList() }
+        val arr = JsonArray(snapshot.map { p ->
             buildJsonObject {
                 put("key", p.key); put("title", p.title); p.subtitle?.let { put("subtitle", it) }
                 p.poster?.let { put("poster", it) }

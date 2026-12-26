@@ -45,7 +45,7 @@ object Demo {
         "Cap au sud", "Les Passagers", "Deux saisons", "Le Silence des dunes", "Altitude", "Rue des Lilas", "Le Veilleur")
 
     /** [tags] : marques de langue mises devant les catégories, à tour de rôle (« FR | Cinéma »). */
-    fun fill(vm: AppViewModel, tags: List<String> = emptyList()) {
+    fun fill(vm: AppViewModel, tags: List<String> = emptyList(), extraChannels: Int = 0, extraFilms: Int = 0) {
         fun tag(i: Int, n: String) = if (tags.isEmpty()) n else tags[i % tags.size].let { if (it.isEmpty()) n else "$it | $n" }
         val now = System.currentTimeMillis() / 1000
         val base = now / 1800 * 1800
@@ -54,6 +54,7 @@ object Demo {
         val chans = names.mapIndexed { i, n ->
             LiveChannel(100 + i, i + 1, n, if (i % 9 == 8) null else "logo:$i:$n", "${i % 10}", "epg$i", i % 3 == 0, if (i % 3 == 0) 3 else 0)
         }
+        val more = (0 until extraChannels).map { LiveChannel(10_000 + it, 1_000 + it, "Chaîne lointaine $it", null, "${it % 10}", null, false) }
         val guide = chans.mapIndexed { i, ch ->
             var t = base - 5 * 3600L - (i % 4) * 600
             ch.epgChannelId!! to buildList {
@@ -65,14 +66,15 @@ object Demo {
                 }
             }
         }.toMap()
-        val movies = films.mapIndexed { i, n -> VodItem(i + 1, n, "poster:$i:$n", "${i % 3}", "mp4", "${5 + i % 4}.${i % 10}", 1_000_000L - i) }
+        val movies = films.mapIndexed { i, n -> VodItem(i + 1, n, "poster:$i:$n", "${i % 3}", "mp4", "${5 + i % 4}.${i % 10}", 1_000_000L - i) } +
+            (0 until extraFilms).map { VodItem(10_000 + it, "Film d'archives n° $it", null, "${it % 3}", "mp4", null, 1_000L + it) }
         val series = listOf("Port-Gris", "Les Héritiers du phare", "Zone blanche-neige", "Commissaire Vallon", "La Ligne 9", "Outremer", "Hautes Terres")
             .mapIndexed { i, n -> Series(i + 1, n, "poster:${i + 30}:$n", "${i % 2}", "Dans une petite ville portuaire, une série de disparitions réveille " +
                 "une affaire vieille de vingt ans. Une jeune policière et un journaliste à la retraite unissent leurs forces.", "7.${i}", "202${i % 6}", 100L - i) }
         val episodes = (1..3).map { s -> s to (1..8).map { e ->
             Episode(s * 100 + e, s, e, listOf("Marée basse", "Le retour", "Sous la digue", "Lettres mortes", "Le témoin", "Brouillard", "La jetée", "Aube")[e - 1], "mp4", "", 3120, null) } }
         vm.showDemo(
-            cats, chans, guide,
+            cats, chans + more, guide,
             listOf("Nouveautés", "Drames", "Thrillers").mapIndexed { i, n -> Category("$i", tag(i, n)) }, movies,
             listOf("Séries françaises", "Séries du monde").mapIndexed { i, n -> Category("$i", tag(i, n)) }, series,
             mapOf(1 to SeriesInfo(episodes)),

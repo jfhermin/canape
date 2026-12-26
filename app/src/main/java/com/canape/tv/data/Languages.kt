@@ -9,7 +9,13 @@ data class LangChoice(val codes: Set<String> = emptySet(), val showUntagged: Boo
 data class LangOption(val code: String, val label: String, val count: Int, val examples: List<String>)
 
 /** Le contenu d'une rubrique (TV, films ou séries) : tout, et ce que laisse passer le filtre par langue. */
-class Shelf<T>(val allCats: List<Category>, val all: List<T>, val cats: List<Category>, val items: List<T>) {
+class Shelf<T>(
+    val allCats: List<Category>, val all: List<T>, val cats: List<Category>, val items: List<T>,
+    private val categoryId: (T) -> String? = { null },
+) {
+    /** Contenus rangés par catégorie une fois pour toutes : ouvrir une catégorie ne relit plus tout le catalogue. */
+    val byCategory: Map<String?, List<T>> by lazy { items.groupBy(categoryId) }
+
     companion object { fun <T> empty() = Shelf<T>(emptyList(), emptyList(), emptyList(), emptyList()) }
 }
 
@@ -190,7 +196,7 @@ object Languages {
 
     /** Applique le choix : la langue de la catégorie l'emporte, sinon celle du nom. */
     fun <T> filter(cats: List<Category>, all: List<T>, choice: LangChoice, categoryId: (T) -> String?, name: (T) -> String): Shelf<T> {
-        if (choice.codes.isEmpty()) return Shelf(cats, all, cats, all)
+        if (choice.codes.isEmpty()) return Shelf(cats, all, cats, all, categoryId)
         val byCat = cats.associate { it.id to grouped(ofCategory(it.name), choice.splitEnglish) }
         fun ok(l: Set<String>) = if (l.isEmpty()) choice.showUntagged else l.any { it in choice.codes }
         val items = all.filter { item ->
@@ -203,7 +209,7 @@ object Languages {
         return Shelf(cats, all, cats.filter { c ->
             val l = byCat[c.id].orEmpty()
             if (l.isEmpty() && c.id in filled) c.id in open else ok(l)
-        }, items)
+        }, items, categoryId)
     }
 
     /** Langues présentes dans ces rubriques, avec leur nombre de contenus et quelques catégories en exemple. */

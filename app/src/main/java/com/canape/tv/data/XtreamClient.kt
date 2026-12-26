@@ -1,11 +1,12 @@
 package com.canape.tv.data
 
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonEncodingException
+import com.squareup.moshi.JsonReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeToSequence
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -16,9 +17,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.ByteString.Companion.decodeBase64
+import okio.buffer
+import okio.source
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+
+/** Liste lue ; [complete] est faux si la réponse était coupée, [networkError] si c'est la connexion qui a lâché. */
+class Parsed<T>(val items: List<T>, val complete: Boolean, val networkError: Boolean = false)
 
 /** Erreur à afficher telle quelle à l'utilisateur (sans URL ni identifiant). */
 class XtreamException(message: String) : IOException(message)
@@ -67,17 +74,16 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
         }
 
     /**
-     * Télécharge directement dans un fichier, sans tout garder en mémoire :
+     * Télécharge une liste et la lit au fil de l'eau, sans fichier intermédiaire ni copie en mémoire :
      * certaines listes de films pèsent des dizaines de Mo.
      */
-    suspend fun download(action: String, dest: File) = withContext(Dispatchers.IO) {
+    suspend fun <T> fetchList(action: String, read: (InputStream) -> Parsed<T>): Parsed<T> = runInterruptible(Work.dispatcher) {
         val request = Request.Builder().url(apiUrl(action, emptyList())).build()
         try {
             http.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) throw XtreamException("Erreur du serveur (HTTP ${resp.code})")
                 val body = resp.body ?: throw XtreamException("Réponse vide du serveur")
-                dest.parentFile?.mkdirs()
-                dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+                read(body.byteStream()).also { if (it.items.isEmpty() && it.networkError) throw IOException() }
             }
         } catch (e: XtreamException) {
             throw e
@@ -86,10 +92,10 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
         }
     }
 
-    suspend fun authenticate(): AccountInfo = parseAccount(raw(null))
+    suspend fun authenticate(): AccountInfo = raw(null).let { withContext(Dispatchers.Default) { parseAccount(it) } }
 
     suspend fun shortEpg(streamId: Int, limit: Int = 4): List<EpgEntry> =
-        parseShortEpg(raw("get_short_epg", "stream_id" to "$streamId", "limit" to "$limit"))
+        raw("get_short_epg", "stream_id" to "$streamId", "limit" to "$limit").let { withContext(Dispatchers.Default) { parseShortEpg(it) } }
 
     /** Chaque segment est encodé : un mot de passe avec « / », « ? » ou « # » reste valide. */
     fun liveUrl(streamId: Int, format: String): String =
@@ -128,7 +134,7 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
     }
 
     /** Guide complet au format XMLTV, téléchargé dans un fichier (souvent volumineux). */
-    suspend fun downloadXmltv(dest: File) = withContext(Dispatchers.IO) {
+    suspend fun downloadXmltv(dest: File): Unit = runInterruptible(Work.dispatcher) {
         val url = base.newBuilder().addPathSegment("xmltv.php")
             .addQueryParameter("username", credentials.username)
             .addQueryParameter("password", credentials.password).build()
@@ -137,8 +143,9 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 if (!resp.isSuccessful) throw XtreamException("Guide indisponible (HTTP ${resp.code})")
                 val body = resp.body ?: throw XtreamException("Guide vide")
                 dest.parentFile?.mkdirs()
-                dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+                dest.outputStream().use { out -> body.byteStream().copyTo(out, 64 * 1024) }
             }
+            Unit
         } catch (e: XtreamException) {
             throw e
         } catch (e: IOException) {
@@ -147,7 +154,7 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
     }
 
     suspend fun seriesInfo(seriesId: Int): SeriesInfo =
-        parseSeriesInfo(raw("get_series_info", "series_id" to "$seriesId"))
+        raw("get_series_info", "series_id" to "$seriesId").let { withContext(Dispatchers.Default) { parseSeriesInfo(it) } }
 
     fun vodUrl(item: VodItem): String =
         base.newBuilder()
@@ -159,33 +166,72 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        private fun isPlain(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "/._-:?=&%+~,"
         private val safeExtension = Regex("^[a-zA-Z0-9]{2,5}$")
 
         fun parse(raw: String): JsonElement? =
             try { json.parseToJsonElement(raw) } catch (_: Exception) { null }
 
         /**
-         * Lit un tableau JSON objet par objet (faible mémoire). Un contenu qui n'est pas un
-         * tableau ({} ou page d'erreur) donne une liste vide ; un tableau tronqué garde le début.
+         * Lit un tableau JSON objet par objet, en ne gardant que les champs de [fields] ; les autres sont sautés
+         * sans être décodés. Un contenu qui n'est pas un tableau ({} ou page d'erreur) donne une liste vide ;
+         * un tableau tronqué garde le début.
          */
-        @OptIn(ExperimentalSerializationApi::class)
-        private inline fun <T> streamArray(input: InputStream, map: (JsonObject) -> T?): List<T> {
+        private inline fun <T> streamArray(input: InputStream, fields: JsonReader.Options, count: Int, map: (Array<String?>) -> T?): Parsed<T> {
             val out = ArrayList<T>()
+            val values = arrayOfNulls<String>(count)
+            var complete = false
+            var networkError = false
             try {
-                val buffered = input.buffered()
-                buffered.mark(64)
-                var c = buffered.read()
-                while (c != -1 && Character.isWhitespace(c)) c = buffered.read()
-                if (c != '['.code) return out
-                buffered.reset()
-                for (el in json.decodeToSequence(buffered, JsonElement.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
-                    (el as? JsonObject)?.let(map)?.let(out::add)
+                val reader = JsonReader.of(input.source().buffer())
+                reader.isLenient = true
+                if (reader.peek() != JsonReader.Token.BEGIN_ARRAY) return Parsed(out, complete = false)
+                reader.beginArray()
+                while (reader.hasNext()) {
+                    if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) { reader.skipValue(); continue }
+                    values.fill(null)
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        val i = reader.selectName(fields)
+                        if (i < 0) { reader.skipName(); reader.skipValue() } else values[i] = reader.text()
+                    }
+                    reader.endObject()
+                    map(values)?.let(out::add)
                 }
-            } catch (_: Exception) {
+                reader.endArray()
+                complete = true
+            } catch (_: JsonDataException) {
+            } catch (_: JsonEncodingException) {
+            } catch (_: EOFException) {
                 // JSON invalide ou coupé : on garde ce qui a été lu.
+            } catch (_: IOException) {
+                networkError = true
             }
-            return out
+            return Parsed(out, complete, networkError)
         }
+
+        private fun JsonReader.text(): String? = when (peek()) {
+            JsonReader.Token.STRING, JsonReader.Token.NUMBER -> nextString()
+            JsonReader.Token.BOOLEAN -> nextBoolean().toString()
+            else -> { skipValue(); null }
+        }
+
+        private fun String?.toId(): Int? = this?.trim()?.let { it.toIntOrNull() ?: it.toDoubleOrNull()?.toInt() }
+
+        private fun extension(s: String?): String = when (s) {
+            null, "mp4" -> "mp4"
+            "mkv" -> "mkv"
+            "avi" -> "avi"
+            else -> s.takeIf { safeExtension.matches(it) } ?: "mp4"
+        }
+
+        /** Un même texte répété des milliers de fois (catégorie, note) n'est gardé qu'une fois en mémoire. */
+        private class Pool { private val seen = HashMap<String, String>(); fun of(s: String?): String? = s?.let { seen.getOrPut(it) { it } } }
+
+        private fun rating(s: String?) = s?.takeIf { it.isNotBlank() && it != "0" }
+
+        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
+        private inline fun <T, K> Parsed<T>.unique(id: (T) -> K) = Parsed(items.distinctBy(id), complete, networkError)
 
         fun parseAccount(raw: String): AccountInfo {
             val user = (parse(raw) as? JsonObject)?.get("user_info") as? JsonObject
@@ -206,58 +252,72 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
             )
         }
 
-        fun parseCategories(raw: String): List<Category> = parseCategories(raw.byteInputStream())
+        fun parseCategories(raw: String): List<Category> = readCategories(raw.byteInputStream()).items
+        fun parseLiveStreams(raw: String): List<LiveChannel> = readLiveStreams(raw.byteInputStream()).items
+        fun parseVodStreams(raw: String): List<VodItem> = readVodStreams(raw.byteInputStream()).items
+        fun parseSeries(raw: String): List<Series> = readSeries(raw.byteInputStream()).items
 
-        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
-        fun parseCategories(input: InputStream): List<Category> = streamArray(input) { o ->
-            Category(o.str("category_id") ?: return@streamArray null, o.str("category_name")?.trim() ?: "?")
-        }.distinctBy { it.id }
+        private val categoryFields = JsonReader.Options.of("category_id", "category_name")
 
-        fun parseLiveStreams(raw: String): List<LiveChannel> = parseLiveStreams(raw.byteInputStream())
+        fun readCategories(input: InputStream): Parsed<Category> = streamArray(input, categoryFields, 2) { v ->
+            Category(v[0] ?: return@streamArray null, v[1]?.trim() ?: "?")
+        }.unique { it.id }
 
-        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
-        fun parseLiveStreams(input: InputStream): List<LiveChannel> = streamArray(input) { o ->
-            LiveChannel(
-                id = o.int("stream_id") ?: return@streamArray null,
-                number = o.int("num") ?: 0,
-                name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans nom" },
-                logo = webUrl(o.str("stream_icon")),
-                categoryId = o.str("category_id"),
-                epgChannelId = o.str("epg_channel_id"),
-                hasCatchup = o.int("tv_archive") == 1,
-                catchupDays = o.int("tv_archive_duration") ?: 0,
-            )
-        }.distinctBy { it.id }
+        private val liveFields = JsonReader.Options.of(
+            "stream_id", "num", "name", "stream_icon", "category_id", "epg_channel_id", "tv_archive", "tv_archive_duration")
 
-        fun parseVodStreams(raw: String): List<VodItem> = parseVodStreams(raw.byteInputStream())
+        fun readLiveStreams(input: InputStream): Parsed<LiveChannel> {
+            val pool = Pool()
+            return streamArray(input, liveFields, 8) { v ->
+                LiveChannel(
+                    id = v[0].toId() ?: return@streamArray null,
+                    number = v[1].toId() ?: 0,
+                    name = v[2]?.trim().orEmpty().ifEmpty { "Sans nom" },
+                    logo = webUrl(v[3]),
+                    categoryId = pool.of(v[4]),
+                    epgChannelId = pool.of(v[5]),
+                    hasCatchup = v[6].toId() == 1,
+                    catchupDays = v[7].toId() ?: 0,
+                )
+            }.unique { it.id }
+        }
 
-        /** Les doublons (même identifiant) sont retirés : ils feraient planter les listes. */
-        fun parseVodStreams(input: InputStream): List<VodItem> = streamArray(input) { o ->
-            VodItem(
-                id = o.int("stream_id") ?: return@streamArray null,
-                name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans titre" },
-                poster = webUrl(o.str("stream_icon")),
-                categoryId = o.str("category_id"),
-                extension = o.str("container_extension")?.takeIf { safeExtension.matches(it) } ?: "mp4",
-                rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
-                added = o.str("added")?.toLongOrNull(),
-            )
-        }.distinctBy { it.id }
+        private val vodFields = JsonReader.Options.of(
+            "stream_id", "name", "stream_icon", "category_id", "container_extension", "rating", "added")
 
-        fun parseSeries(raw: String): List<Series> = parseSeries(raw.byteInputStream())
+        fun readVodStreams(input: InputStream): Parsed<VodItem> {
+            val pool = Pool()
+            return streamArray(input, vodFields, 7) { v ->
+                VodItem(
+                    id = v[0].toId() ?: return@streamArray null,
+                    name = v[1]?.trim().orEmpty().ifEmpty { "Sans titre" },
+                    poster = webUrl(v[2]),
+                    categoryId = pool.of(v[3]),
+                    extension = pool.of(extension(v[4]))!!,
+                    rating = pool.of(rating(v[5])),
+                    added = v[6]?.toLongOrNull(),
+                )
+            }.unique { it.id }
+        }
 
-        fun parseSeries(input: InputStream): List<Series> = streamArray(input) { o ->
-            Series(
-                id = o.int("series_id") ?: return@streamArray null,
-                name = o.str("name")?.trim().orEmpty().ifEmpty { "Sans titre" },
-                cover = webUrl(o.str("cover")),
-                categoryId = o.str("category_id"),
-                plot = o.str("plot")?.trim().orEmpty().take(600),
-                rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
-                year = (o.str("releaseDate") ?: o.str("release_date"))?.take(4)?.takeIf { it.all(Char::isDigit) },
-                updated = o.str("last_modified")?.toLongOrNull(),
-            )
-        }.distinctBy { it.id }
+        private val seriesFields = JsonReader.Options.of(
+            "series_id", "name", "cover", "category_id", "plot", "rating", "releaseDate", "release_date", "last_modified")
+
+        fun readSeries(input: InputStream): Parsed<Series> {
+            val pool = Pool()
+            return streamArray(input, seriesFields, 9) { v ->
+                Series(
+                    id = v[0].toId() ?: return@streamArray null,
+                    name = v[1]?.trim().orEmpty().ifEmpty { "Sans titre" },
+                    cover = webUrl(v[2]),
+                    categoryId = pool.of(v[3]),
+                    plot = v[4]?.trim().orEmpty().take(600),
+                    rating = pool.of(rating(v[5])),
+                    year = pool.of((v[6] ?: v[7])?.take(4)?.takeIf { it.all(Char::isDigit) }),
+                    updated = v[8]?.toLongOrNull(),
+                )
+            }.unique { it.id }
+        }
 
         /** « episodes » est tantôt un objet {"1":[…]}, tantôt un tableau à plat selon les serveurs. */
         fun parseSeriesInfo(raw: String): SeriesInfo {
@@ -322,6 +382,9 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
         /** N'accepte que des images web : pas de file://, content:// ni autre schéma local. */
         internal fun webUrl(s: String?): String? {
             val t = s?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            // Adresse déjà propre (presque toujours) : l'analyse complète coûte cher sur 100 000 affiches.
+            val host = if (t.startsWith("https://")) 8 else if (t.startsWith("http://")) 7 else -1
+            if (host > 0 && t.length > host && t[host].isLetterOrDigit() && t.all(::isPlain)) return t
             val u = t.toHttpUrlOrNull() ?: return null
             return u.toString()
         }

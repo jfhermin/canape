@@ -358,8 +358,9 @@ private val BottomFade = Brush.verticalGradient(0f to Color.Transparent, 0.45f t
 @Composable
 private fun InfoBar(vm: AppViewModel, channel: LiveChannel) {
     val epg by vm.epg.collectAsStateWithLifecycle()
+    val full by vm.fullEpg.collectAsStateWithLifecycle()
     val now = rememberNow()
-    val list = remember(channel, epg[channel.id], now) { vm.programsFor(channel).filter { it.end > now }.take(2) }
+    val list = remember(channel, full, epg[channel.id], now) { vm.programsFor(channel).filter { it.end > now }.take(2) }
     val cur = list.firstOrNull()
     Column(
         Modifier.fillMaxWidth().background(BottomFade).padding(start = EdgeH, end = EdgeH, top = 72.dp, bottom = EdgeV),
@@ -478,7 +479,7 @@ private fun ChannelOverlay(
                                 selected = ch.id == playing.id,
                                 onClick = { onPick(list, ch) },
                                 modifier = Modifier.jumpTarget(jump, i).onFocusChanged {
-                                    if (it.isFocused) { if (jump.target < 0) jump.current = i; vm.requestEpg(ch) }
+                                    if (it.isFocused) { if (jump.target < 0) jump.current = i; vm.requestEpgSoon(ch) }
                                 },
                                 leading = { ChannelLogo(ch.logo, ch.name, 60.dp, 36.dp) },
                                 headline = {

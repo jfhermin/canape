@@ -1,5 +1,6 @@
 package com.canape.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -19,6 +20,7 @@ import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Un seul ExoPlayer pour toute la session : on le réutilise à chaque zapping
@@ -45,9 +47,25 @@ class PlayerManager(context: Context, http: OkHttpClient) {
     private val handler = Handler(Looper.getMainLooper())
     private var retries = 0
     private var currentUrl: String? = null
+    private var live = false
+
+    // Surveillance du direct
+    private var started = false      // une image a déjà été affichée sur ce flux
+    private var stuckTicks = 0
+    private var healthyTicks = 0
+    private var lastPosition = 0L
+    private val watchdog = object : Runnable {
+        override fun run() {
+            checkLive()
+            handler.postDelayed(this, TICK_MS)
+        }
+    }
 
     init {
-        val dataSource = OkHttpDataSource.Factory(http).setUserAgent("Canape/0.7 (Android TV)")
+        val dataSource = OkHttpDataSource.Factory(
+            // Un flux muet est abandonné au bout de 15 s ; les listes, elles, peuvent se faire attendre une minute.
+            http.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build(),
+        ).setUserAgent("Canape/0.7 (Android TV)")
 
         // TS : démarre sur la première image disponible plutôt que d'attendre une image clé.
         val extractors = DefaultExtractorsFactory()
@@ -61,6 +79,8 @@ class PlayerManager(context: Context, http: OkHttpClient) {
                 /* bufferForPlaybackMs = */ 800,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
+            // Sans plafond, une chaîne 4K remplissait à elle seule la mémoire d'un petit Fire TV Stick.
+            .setTargetBufferBytes(if (smallMemory(context)) 32 * 1024 * 1024 else 64 * 1024 * 1024)
             .build()
 
         player = ExoPlayer.Builder(context)
@@ -72,8 +92,15 @@ class PlayerManager(context: Context, http: OkHttpClient) {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 _buffering.value = state == Player.STATE_BUFFERING
-                _ended.value = state == Player.STATE_ENDED
-                if (state == Player.STATE_READY) { _error.value = null; retries = 0; _readyCount.value += 1 }
+                _ended.value = state == Player.STATE_ENDED && !live
+                if (state == Player.STATE_READY) {
+                    _error.value = null
+                    started = true
+                    if (!live) retries = 0 // en direct, il faut d'abord que l'image tienne (voir checkLive)
+                    _readyCount.value += 1
+                }
+                // Le serveur a fermé un flux en direct : sans relance, la dernière image restait figée.
+                if (state == Player.STATE_ENDED && live) relaunch("La chaîne s'est interrompue")
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -83,9 +110,11 @@ class PlayerManager(context: Context, http: OkHttpClient) {
                     player.prepare()
                     return
                 }
-                // Coupure réseau passagère : deux nouvelles tentatives automatiques.
+                // Direct : relances automatiques, plus nombreuses pour une coupure réseau que pour un refus du serveur.
+                if (live && retries < (if (isNetwork(error)) MAX_LIVE_RETRIES else 2)) { relaunch("Connexion au flux impossible"); return }
+                // Film : coupure réseau passagère : deux nouvelles tentatives automatiques.
                 val url = currentUrl
-                if (url != null && retries < 2) {
+                if (url != null && !live && retries < 2) {
                     retries++
                     handler.postDelayed({ if (currentUrl == url) { player.prepare() } }, 1_500L * retries)
                     return
@@ -102,24 +131,70 @@ class PlayerManager(context: Context, http: OkHttpClient) {
         })
     }
 
-    /** Lance [url]. Si ce flux tourne déjà (aperçu → plein écran), on le garde tel quel sauf si [force]. */
-    fun play(url: String, force: Boolean = false) {
+    /**
+     * Le direct avance-t-il vraiment ? Une image figée plus de 10 s (20 s au démarrage) est relancée d'elle-même,
+     * au lieu d'attendre que l'on change de chaîne.
+     */
+    private fun checkLive() {
+        if (!live || currentUrl == null || _error.value != null || !player.playWhenReady) return
+        val position = player.currentPosition
+        val stuck = player.playbackState == Player.STATE_BUFFERING ||
+            (player.playbackState == Player.STATE_READY && position == lastPosition)
+        lastPosition = position
+        if (!stuck) {
+            stuckTicks = 0
+            if (++healthyTicks >= HEALTHY_TICKS) retries = 0
+            return
+        }
+        healthyTicks = 0
+        if (++stuckTicks * TICK_MS >= (if (started) 10_000 else 20_000)) relaunch("La chaîne ne répond plus")
+    }
+
+    /** Reprend le direct depuis le début, un peu plus tard à chaque échec, puis abandonne avec [message]. */
+    private fun relaunch(message: String) {
+        val url = currentUrl ?: return
+        stuckTicks = 0; healthyTicks = 0
+        if (retries >= MAX_LIVE_RETRIES) { player.stop(); _error.value = message; return }
+        retries++
+        handler.postDelayed({ if (currentUrl == url) open(url, 0) }, 1_000L * (retries - 1) + 200)
+    }
+
+    private fun isNetwork(e: PlaybackException) = e.errorCode in 2000..2999 &&
+        e.errorCode != PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+
+    private fun smallMemory(context: Context): Boolean {
+        val info = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
+        return info.totalMem < 1_700_000_000L
+    }
+
+    /**
+     * Lance [url] à [startMs]. Si ce flux tourne déjà (aperçu → plein écran), on le garde tel quel sauf si [force].
+     * [live] : flux en direct, surveillé et relancé tout seul.
+     */
+    fun play(url: String, force: Boolean = false, live: Boolean = false, startMs: Long = 0) {
         if (!force && url == currentUrl && player.playbackState != Player.STATE_IDLE && _error.value == null) {
             player.playWhenReady = true
             return
         }
         _error.value = null
         _ended.value = false
-        retries = 0
+        this.live = live
+        retries = 0; started = false; stuckTicks = 0; healthyTicks = 0
         currentUrl = url
         handler.removeCallbacksAndMessages(null)
+        open(url, startMs)
+        player.playWhenReady = true
+        if (live) handler.postDelayed(watchdog, TICK_MS)
+    }
+
+    private fun open(url: String, startMs: Long) {
         val item = MediaItem.Builder()
             .setUri(url)
             .apply { if (url.endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
             .build()
-        player.setMediaItem(item)
+        if (startMs > 0) player.setMediaItem(item, startMs) else player.setMediaItem(item)
         player.prepare()
-        player.playWhenReady = true
     }
 
     fun stop() {
@@ -132,5 +207,11 @@ class PlayerManager(context: Context, http: OkHttpClient) {
     fun release() {
         handler.removeCallbacksAndMessages(null)
         player.release()
+    }
+
+    private companion object {
+        const val TICK_MS = 2_000L
+        const val HEALTHY_TICKS = 10 // 20 s sans accroc
+        const val MAX_LIVE_RETRIES = 4
     }
 }

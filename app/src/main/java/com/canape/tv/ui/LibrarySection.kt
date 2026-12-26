@@ -50,9 +50,6 @@ fun MoviesSection(vm: AppViewModel, modifier: Modifier) {
     val loading by vm.loading.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val byKey = remember(progress) { progress.associateBy { it.key } }
-    val posters = remember(items, byKey) {
-        items.map { PosterData(it.id, it.name, it.poster, it.rating?.let { r -> "Note $r" }, byKey["movie:${it.id}"]?.fraction) }
-    }
 
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         CategoryColumn(vm, "vod", "Films", cats, sel, showResume = progress.any { it.key.startsWith("movie:") && it.isResumable }) {
@@ -61,9 +58,10 @@ fun MoviesSection(vm: AppViewModel, modifier: Modifier) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
             val shownFor = remember(items) { sel }
             key(shownFor) {
-                PosterGrid(vm, "vod", posters, if (items.size > 1) "${items.size} films" else "${items.size} film",
+                PosterGrid(vm, "vod", items, { it.id }, if (items.size > 1) "${items.size} films" else "${items.size} film",
                     empty = if (loading) "Chargement des films…" else "Aucun film dans cette catégorie",
-                ) { id -> items.firstOrNull { it.id == id }?.let(vm::openVod) }
+                    poster = { PosterData(it.id, it.name, it.poster, it.rating?.let { r -> "Note $r" }, byKey["movie:${it.id}"]?.fraction) },
+                    onClick = vm::openVod)
             }
         }
     }
@@ -76,11 +74,6 @@ fun SeriesSection(vm: AppViewModel, modifier: Modifier) {
     val items by vm.series.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
-    val posters = remember(items) {
-        items.map {
-            PosterData(it.id, it.name, it.cover, it.year, null, it.rating?.let { r -> "Note $r" })
-        }
-    }
 
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         CategoryColumn(vm, "series", "Séries", cats, sel, showResume = progress.any { it.seriesId != null }) {
@@ -89,9 +82,10 @@ fun SeriesSection(vm: AppViewModel, modifier: Modifier) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
             val shownFor = remember(items) { sel }
             key(shownFor) {
-                PosterGrid(vm, "series", posters, if (items.size > 1) "${items.size} séries" else "${items.size} série",
+                PosterGrid(vm, "series", items, { it.id }, if (items.size > 1) "${items.size} séries" else "${items.size} série",
                     empty = if (loading) "Chargement des séries…" else "Aucune série dans cette catégorie",
-                ) { id -> items.firstOrNull { it.id == id }?.let(vm::openSeries) }
+                    poster = { PosterData(it.id, it.name, it.cover, it.year, null, it.rating?.let { r -> "Note $r" }) },
+                    onClick = vm::openSeries)
             }
         }
     }
@@ -100,15 +94,16 @@ fun SeriesSection(vm: AppViewModel, modifier: Modifier) {
 data class PosterData(val id: Int, val name: String, val image: String?, val caption: String?, val progress: Float?,
     val detail: String? = null)
 
-/** Grille d'affiches. Le titre complet de l'affiche survolée est toujours écrit en haut. */
+/** Grille d'affiches ; [poster] n'est appelé que pour les affiches à l'écran. Le titre complet de l'affiche survolée est toujours écrit en haut. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun PosterGrid(
-    vm: AppViewModel, kind: String, items: List<PosterData>, count: String, empty: String, onClick: (Int) -> Unit,
+private fun <T> PosterGrid(
+    vm: AppViewModel, kind: String, items: List<T>, id: (T) -> Int, count: String, empty: String,
+    poster: (T) -> PosterData, onClick: (T) -> Unit,
 ) {
     if (items.isEmpty()) { CenteredMessage(empty); return }
     // Au retour d'une lecture, la grille se rouvre sur la même affiche.
-    val start = remember { items.indexOfFirst { it.id == vm.lastPoster[kind] }.coerceAtLeast(0) }
+    val start = remember { (vm.lastPoster[kind]?.let { last -> items.indexOfFirst { id(it) == last } } ?: 0).coerceAtLeast(0) }
     val state = rememberLazyGridState(start / COLUMNS * COLUMNS)
     val jump = remember { FocusJump(start) }
     var focused by remember { mutableStateOf<PosterData?>(null) }
@@ -139,17 +134,24 @@ private fun PosterGrid(
                 }
                 .focusGroup(),
         ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
-                PosterCard(item, Modifier.fillMaxWidth().jumpTarget(jump, i).onFocusChanged {
+            itemsIndexed(items, key = { _, it -> id(it) }) { i, item ->
+                val data = poster(item)
+                PosterCard(data, Modifier.fillMaxWidth().jumpTarget(jump, i).onFocusChanged {
                     if (it.isFocused) {
                         if (jump.target < 0) jump.current = i
-                        focused = item; vm.lastPoster[kind] = item.id
+                        focused = data; vm.lastPoster[kind] = data.id
                     }
-                }) { onClick(item.id) }
+                }) { onClick(item) }
             }
         }
     }
 }
+
+private val tmdbSize = Regex("(image\\.tmdb\\.org/t/p/)[^/]+/")
+
+/** Les affiches de TMDB existent en petit : à cette taille d'écran, inutile de télécharger les grandes. */
+internal fun smallPoster(url: String): String =
+    if ("image.tmdb.org/t/p/" in url) url.replace(tmdbSize, "$1w342/") else url
 
 /** Affiche avec son titre dessous : une jaquette seule est souvent illisible de loin. */
 @Composable
@@ -158,7 +160,7 @@ fun PosterCard(item: PosterData, modifier: Modifier = Modifier, onClick: () -> U
         FocusCard(onClick, modifier.aspectRatio(2f / 3f)) {
             Text(item.name, color = Muted, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.Center).padding(8.dp))
-            if (item.image != null) AsyncImage(model = item.image, contentDescription = item.name,
+            if (item.image != null) AsyncImage(model = remember(item.image) { smallPoster(item.image) }, contentDescription = item.name,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             item.progress?.takeIf { it > 0.01f }?.let { p ->
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.75f to Color.Transparent, 1f to Color(0xCC000000))))

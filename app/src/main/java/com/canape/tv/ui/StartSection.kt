@@ -114,7 +114,7 @@ fun StartSection(vm: AppViewModel) {
                 ChannelCard(ch, e, now,
                     Modifier.then(if (i == 0) Modifier.focusRequester(first) else Modifier).onFocusChanged { f ->
                         if (f.isFocused) {
-                            vm.requestEpg(ch)
+                            vm.requestEpgSoon(ch)
                             spot = channelSpot(ch, e, now, last = i == 0 && ch.id == vm.lastChannelId.value)
                         }
                     },
