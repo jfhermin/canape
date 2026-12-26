@@ -46,7 +46,12 @@ data class ProfilePrefs(
     val watchStats: Map<String, Int> = emptyMap(),    // « idChaîne@heure » → nombre de visionnages
     val failedChannels: Map<Int, Long> = emptyMap(),  // idChaîne → dernier échec (s)
     val recentSearches: List<String> = emptyList(),
-)
+    val languages: Set<String> = emptySet(),          // codes cochés (« FR », « PL ») ; vide = tout montrer
+    val showUntagged: Boolean = true,                 // contenus dont la langue n'est pas indiquée
+    val splitEnglish: Boolean = false,                // EN, UK et US séparés plutôt que réunis sous « Anglais »
+) {
+    val langChoice get() = LangChoice(languages, showUntagged, splitEnglish)
+}
 
 /** Réglages communs à toutes les playlists. */
 @Serializable
