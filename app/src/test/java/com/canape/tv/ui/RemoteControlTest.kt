@@ -193,6 +193,39 @@ class RemoteControlTest {
         assertTrue(vm.channels.value.map { it.categoryId }.containsAll(listOf("1", "2", "3")))
     }
 
+    /** 15 000 chaînes et 120 000 films : enregistrer une lecture ou un favori ne doit jamais bloquer l'écran. */
+    @Test fun grosCatalogue() {
+        rule.runOnUiThread { Demo.fill(vm, extraChannels = 15_000, extraFilms = 120_000) }
+        fun until(what: String, ok: () -> Boolean) {
+            val end = System.currentTimeMillis() + 20_000
+            while (!ok()) { assertTrue(what, System.currentTimeMillis() < end); settle() }
+        }
+        until("films") { vm.vod.value.size == 120_018 }
+        until("nouveautés") { vm.recentMovies.value.size == 18 } // les films ajoutés n'ont pas d'affiche
+        assertEquals("La Dernière Marée", vm.recentMovies.value.first().name)
+        open(Section.MOVIES); expect("La Dernière Marée"); shot("39-gros-catalogue")
+
+        // Travail fait sur le fil d'affichage à chaque enregistrement de la position de lecture.
+        val times = (1..10).map { k ->
+            val before = System.nanoTime()
+            rule.runOnUiThread {
+                vm.progress.value = vm.progress.value.map { it.copy(positionMs = it.positionMs + k) }
+                vm.toggleFavorite(vm.channels.value.first())
+            }
+            rule.waitForIdle()
+            (System.nanoTime() - before) / 1_000_000
+        }
+        println("GROS CATALOGUE : fil d'affichage occupé ${times.sorted()} ms")
+        assertTrue("écran bloqué : $times", times.sorted()[5] < 250)
+
+        rule.runOnUiThread { vm.selectedVodCategory.value = "2" }
+        until("catégorie") { vm.vod.value.size == 40_006 }
+        rule.runOnUiThread { vm.selectedLiveCategory.value = "3" }
+        until("chaînes") { vm.channels.value.size == 1_508 }
+        rule.runOnUiThread { vm.search("archives n° 119999") }
+        until("recherche") { vm.searchResults.value.movies.singleOrNull()?.id == 129_999 }
+    }
+
     @Test fun lecteurDirect() {
         demo(); rule.runOnUiThread { vm.watchChannel(vm.homeChannels.value.first()) }; settle(); shot("27-lecteur-bandeau")
         ok(); expect("Canal Azur"); shot("28-lecteur-liste")

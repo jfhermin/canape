@@ -1,11 +1,19 @@
 package com.canape.tv.data
 
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 
 /** Petites règles « intelligentes », sans dépendance Android (testées sur JVM). */
 object Smart {
-    fun normalize(s: String): String =
-        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+    /** Minuscules sans accents. Appelée sur tout le catalogue à chaque recherche : le cas sans accent sort tout de suite. */
+    fun normalize(s: String): String {
+        val lower = s.lowercase()
+        if (lower.all { it.code < 128 }) return lower
+        val split = Normalizer.normalize(lower, Normalizer.Form.NFD)
+        val out = StringBuilder(split.length)
+        for (c in split) if (Character.getType(c) != Character.NON_SPACING_MARK.toInt()) out.append(c)
+        return out.toString()
+    }
 
     private val sportWords = Regex(
         "\\b(foot(ball)?|ligue ?1|ligue des champions|champions league|premier league|liga|serie a|bundesliga|" +
@@ -15,18 +23,29 @@ object Smart {
     )
     private val versus = Regex("\\S\\s+(vs\\.?|v|contre|-)\\s+\\S")
 
+    private val sportChannel = Regex("sport|foot|bein|eurosport|rmc sport|canal\\+ ?sport|dazn|equipe")
+
+    fun isSportChannel(name: String): Boolean = sportChannel.containsMatchIn(normalize(name))
+
     /** Émission sportive : mots-clés du titre, ou « Équipe A - Équipe B » sur une chaîne de sport. */
-    fun isSport(title: String, channelName: String = "", description: String = ""): Boolean {
+    fun isSport(title: String, channelName: String = "", description: String = ""): Boolean =
+        isSport(title, isSportChannel(channelName), description)
+
+    /** Variante pour parcourir tout un guide : la chaîne n'est examinée qu'une fois. */
+    fun isSport(title: String, sportyChannel: Boolean, description: String): Boolean {
         val t = normalize(title)
         if (sportWords.containsMatchIn(t)) return true
-        val sportyChannel = Regex("sport|foot|bein|eurosport|rmc sport|canal\\+ ?sport|dazn|equipe").containsMatchIn(normalize(channelName))
-        if (sportyChannel && versus.containsMatchIn(t)) return true
-        return sportyChannel && sportWords.containsMatchIn(normalize(description.take(160)))
+        if (!sportyChannel) return false
+        return versus.containsMatchIn(t) || sportWords.containsMatchIn(normalize(description.take(160)))
     }
 
     private val adultWords = Regex("(xxx|adult|adulte|\\+ ?18|18 ?\\+|porn|hot ?club|erotic|erotique|sexy)")
 
-    fun isAdultCategory(name: String): Boolean = adultWords.containsMatchIn(normalize(name))
+    private val adultNames = ConcurrentHashMap<String, Boolean>()
+
+    /** Réponse gardée en mémoire : la question revient à chaque ligne affichée. */
+    fun isAdultCategory(name: String): Boolean =
+        adultNames[name] ?: adultWords.containsMatchIn(normalize(name)).also { adultNames[name] = it }
 
     /** Clé de statistique : chaîne + heure de la journée. */
     fun statKey(channelId: Int, hour: Int) = "$channelId@$hour"

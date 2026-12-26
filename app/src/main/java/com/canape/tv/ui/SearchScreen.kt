@@ -49,6 +49,7 @@ fun SearchSection(vm: AppViewModel) {
     val results by vm.searchResults.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val epg by vm.epg.collectAsStateWithLifecycle()
+    val full by vm.fullEpg.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
     val list = remember { FocusRequester() }
@@ -102,7 +103,7 @@ fun SearchSection(vm: AppViewModel) {
                 row("Chaînes", results.channels, { it.id }) { ch ->
                     // Guide demandé dès que la carte apparaît, pour savoir ce qui passe avant d'ouvrir.
                     LaunchedEffect(ch.id) { vm.requestEpg(ch) }
-                    val e = remember(epg[ch.id], now) { vm.programsFor(ch).firstOrNull { now in it.start until it.end } }
+                    val e = remember(full, epg[ch.id], now) { vm.programsFor(ch).firstOrNull { now in it.start until it.end } }
                     ChannelCard(ch, e, now, onClick = opened { vm.watchChannel(ch) })
                 }
                 row("Films", results.movies, { it.id }) { m ->

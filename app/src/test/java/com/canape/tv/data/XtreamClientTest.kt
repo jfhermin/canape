@@ -121,7 +121,36 @@ class XtreamClientTest {
                 return buf[pos++].toInt() and 0xFF
             }
         }
-        assertEquals(n, XtreamClient.parseVodStreams(input).size)
+        assertEquals(n, XtreamClient.readVodStreams(input).items.size)
+    }
+
+    @Test fun `listes - une reponse coupee ou une page d'erreur est signalee`() {
+        fun read(raw: String) = XtreamClient.readVodStreams(raw.byteInputStream())
+        assertTrue(read("""[{"stream_id":1,"name":"A"}]""").complete)
+        assertTrue(read("[]").complete)
+        assertFalse(read("""[{"stream_id":1,"name":"A"},{"stream_id":2,"na""").complete)
+        assertFalse(read("<html>erreur</html>").complete)
+        assertFalse(read("""[{"stream_id":1}<br>Warning""").complete)
+    }
+
+    @Test fun `listes - champs imbriques et inconnus sautes`() {
+        val raw = """[{"category_ids":[1,2],"info":{"stream_id":9},"stream_id":"3","name":["x"],"rating":7.5,"added":"12"}]"""
+        assertEquals(VodItem(3, "Sans titre", null, null, "mp4", "7.5", 12), XtreamClient.parseVodStreams(raw).single())
+    }
+
+    @Test fun `affiches - adresses gardees, corrigees ou refusees`() {
+        assertEquals("http://img/a.jpg?x=1", XtreamClient.webUrl(" http://img/a.jpg?x=1 "))
+        assertEquals("http://img/a%20b.jpg", XtreamClient.webUrl("http://img/a b.jpg"))
+        assertNull(XtreamClient.webUrl("http://"))
+        assertNull(XtreamClient.webUrl("content://img/a"))
+        assertNull(XtreamClient.webUrl("n/a"))
+    }
+
+    @Test fun `reseau - liste lue au fil de l'eau`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""[{"stream_id":1,"name":"A"}]"""))
+        assertEquals(1, client().fetchList("get_vod_streams", XtreamClient::readVodStreams).items.size)
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        expectError("injoignable") { runBlocking { client().fetchList("get_vod_streams", XtreamClient::readVodStreams) } }
     }
 
     @Test fun `films - extension non sure remplacee par mp4`() {

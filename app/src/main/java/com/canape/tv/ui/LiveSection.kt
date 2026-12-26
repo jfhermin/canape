@@ -178,8 +178,10 @@ fun LiveSection(vm: AppViewModel, modifier: Modifier) {
             vm.selectedLiveCategory.value = it
         }
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            val shown = focused?.takeIf { f -> channels.any { it.id == f.id } }
-                ?: channels.firstOrNull { it.id == lastId } ?: channels.firstOrNull()
+            val shown = remember(channels, focused, lastId) {
+                focused?.takeIf { f -> channels.any { it.id == f.id } }
+                    ?: channels.firstOrNull { it.id == lastId } ?: channels.firstOrNull()
+            }
             when {
                 shown != null -> {
                     ChannelHeader(vm, shown, preview = focused != null)
@@ -236,10 +238,10 @@ private fun ChannelList(vm: AppViewModel, channels: List<LiveChannel>, lastId: I
             val current = remember(full, epg[ch.id], now) { vm.programsFor(ch).firstOrNull { now in it.start until it.end } }
             CanapeListItem(
                 selected = ch.id == lastId,
-                onClick = { vm.openLive(index) },
+                onClick = { vm.watchChannel(ch) },
                 onLongClick = { vm.toggleFavorite(ch) },
                 modifier = Modifier.jumpTarget(jump, index)
-                    .onFocusChanged { if (it.isFocused) { if (jump.target < 0) jump.current = index; onFocused(ch); vm.requestEpg(ch) } },
+                    .onFocusChanged { if (it.isFocused) { if (jump.target < 0) jump.current = index; onFocused(ch); vm.requestEpgSoon(ch) } },
                 leading = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(if (ch.number > 0) "${ch.number}" else "", maxLines = 1, softWrap = false,

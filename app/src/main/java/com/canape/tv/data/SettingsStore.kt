@@ -6,7 +6,9 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -99,15 +101,17 @@ class SettingsStore(private val context: Context) {
     suspend fun activeProfileId(): String? = prefs()[kActive]
     suspend fun setActive(id: String) { context.dataStore.edit { it[kActive] = id } }
 
-    fun credentials(p: Profile): Credentials? =
+    /** Le Keystore est lent sur Fire TV : jamais sur le fil d'affichage. */
+    suspend fun credentials(p: Profile): Credentials? = withContext(Dispatchers.IO) {
         SecureStore.decrypt(p.passwordEnc)?.let { Credentials(p.server, p.username, it) }
+    }
 
     suspend fun addProfile(c: Credentials, name: String? = null): Profile {
         val list = profiles()
         // Même serveur et même identifiant : on met simplement à jour le mot de passe.
         val existing = list.firstOrNull { it.server == c.server && it.username == c.username }
         val id = existing?.id ?: "p${(list.mapNotNull { it.id.removePrefix("p").toIntOrNull() }.maxOrNull() ?: 0) + 1}"
-        val profile = Profile(id, name ?: existing?.name ?: hostName(c.server), c.server, c.username, SecureStore.encrypt(c.password))
+        val profile = Profile(id, name ?: existing?.name ?: hostName(c.server), c.server, c.username, withContext(Dispatchers.IO) { SecureStore.encrypt(c.password) })
         val next = list.filterNot { it.id == id } + profile
         context.dataStore.edit { it[kProfiles] = json.encodeToString(next); it[kActive] = id }
         return profile
@@ -131,7 +135,8 @@ class SettingsStore(private val context: Context) {
         prefs()[kPrefs(id)]?.let { runCatching { json.decodeFromString<ProfilePrefs>(it) }.getOrNull() } ?: ProfilePrefs()
 
     suspend fun saveProfilePrefs(id: String, p: ProfilePrefs) {
-        context.dataStore.edit { it[kPrefs(id)] = json.encodeToString(p) }
+        val text = withContext(Dispatchers.IO) { json.encodeToString(p) }
+        context.dataStore.edit { it[kPrefs(id)] = text }
     }
 
     suspend fun globalPrefs(): GlobalPrefs =

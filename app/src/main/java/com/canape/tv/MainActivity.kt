@@ -12,6 +12,12 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.viewModels
 import androidx.tv.material3.Text
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import com.canape.tv.ui.ActionSheet
 import com.canape.tv.ui.Icons
 import com.canape.tv.ui.SheetAction
@@ -26,6 +32,10 @@ import com.canape.tv.ui.LivePlayerScreen
 import com.canape.tv.ui.LoginScreen
 import com.canape.tv.ui.SeriesDetailScreen
 import com.canape.tv.ui.VodPlayerScreen
+import kotlinx.coroutines.Dispatchers
+import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -33,7 +43,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashReporter.install(this)
+        installImageLoader()
         setContent { AppTheme { App(vm) } }
+    }
+
+    /**
+     * Images : logos de serveurs éteints vite abandonnés, deux décodages à la fois et mémoire bornée,
+     * pour que le défilement des affiches reste fluide.
+     */
+    private fun installImageLoader() = SingletonImageLoader.setSafe { context ->
+        val http = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).build()
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { http })) }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
+            .diskCache { DiskCache.Builder().directory(context.cacheDir.resolve("images").toOkioPath()).maxSizeBytes(120L * 1024 * 1024).build() }
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(2))
+            .allowRgb565(true)
+            .build()
     }
 
     override fun onResume() {
