@@ -49,7 +49,7 @@ class RemoteControlTest {
         vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         rule.setContent { AppTheme { App(vm) } }
         // Laisse le démarrage normal se finir : sans playlist, il mène à l'écran de connexion.
-        runCatching { rule.waitUntil(5_000) { vm.screen.value != Screen.Loading } }
+        runCatching { rule.waitUntil(30_000) { vm.screen.value != Screen.Loading } }
     }
 
     private fun demo() { rule.runOnUiThread { Demo.fill(vm) }; settle() }

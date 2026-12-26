@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -196,6 +197,8 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
                                     val w = (xOf(e.end) - x).coerceAtLeast(6f)
                                     // Seules les cases proches de l'écran sont dessinées : grille plus fluide.
                                     if (x + w < scrollDp - viewport || x > scrollDp + 2 * viewport) return@forEach
+                                    // Clé par émission : sans elle, le focus glisserait d'une case quand la fenêtre avance.
+                                    key(e.start) {
                                     val isFirst = row == startRow && now in e.start until e.end
                                     ProgramCell(
                                         e, now, "${ch.id}@${e.start}" in reminderKeys,
@@ -230,6 +233,7 @@ fun GuideSection(vm: AppViewModel, modifier: Modifier) {
                                         },
                                         onLongClick = { vm.toggleFavorite(ch) },
                                     )
+                                    }
                                 }
                                 // Trait « maintenant »
                                 val nx = xOf(now) - scrollDp
