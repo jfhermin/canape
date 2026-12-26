@@ -12,7 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.viewModels
 import androidx.tv.material3.Text
-import com.canape.tv.ui.ActionDialog
+import com.canape.tv.ui.ActionSheet
+import com.canape.tv.ui.Icons
+import com.canape.tv.ui.SheetAction
 import com.canape.tv.ui.AppTheme
 import com.canape.tv.ui.PinDialog
 import com.canape.tv.ui.PremiumDialog
@@ -42,7 +44,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(vm: AppViewModel) {
+internal fun App(vm: AppViewModel) {
     val screen by vm.screen.collectAsStateWithLifecycle()
     val crash by vm.crashReport.collectAsStateWithLifecycle()
     crash?.let { report ->
@@ -71,10 +73,13 @@ private fun App(vm: AppViewModel) {
     }
     premiumPrompt?.let { feature -> PremiumDialog(vm, feature) { vm.premiumPrompt.value = null } }
     reminder?.let { r ->
-        ActionDialog(
-            title = "🔔 ${r.title}",
+        ActionSheet(
+            title = r.title,
             subtitle = "Commence à ${hhmm(r.start)} sur ${r.channelName}",
-            actions = listOf("▶  Regarder maintenant" to { vm.watchReminder(r) }),
+            actions = listOf(
+                SheetAction("Regarder maintenant", Icons.Play) { vm.watchReminder(r) },
+                SheetAction("Plus tard", Icons.Close) { },
+            ),
             onDismiss = { vm.reminderAlert.value = null },
         )
     }

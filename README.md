@@ -4,16 +4,28 @@ Lecteur IPTV **gratuit** pour Fire TV / Android TV, compatible **Xtream Codes**
 (adresse du serveur + identifiant + mot de passe, ou lien M3U complet).
 Inspiré de Tivimate, sans version payante.
 
-## Fonctions (v0.2)
-- Connexion Xtream, ou collage direct du lien M3U (`get.php?username=…&password=…`)
-- TV en direct : menu latéral, catégories (le survol sélectionne), chaînes avec logo,
-  programme en cours et barre de progression, panneau « Maintenant / Ensuite »
-- Lecteur direct : ▲▼ ou CH+/CH− zapper · OK ou ◀ liste des chaînes par-dessus l'image ·
-  ▶ infos · Menu bascule TS/HLS · chiffres = aller au numéro · Retour
-- Reprise automatique : le focus revient sur la dernière chaîne regardée
-- 2 nouvelles tentatives automatiques si le flux coupe, messages d'erreur clairs
-- Films (VOD) : grille d'affiches par catégorie, lecture avec contrôles standards
-- Démarrage instantané grâce au cache des listes, rafraîchi en arrière-plan
+## Interface (v0.9)
+- **Menu latéral** fin, déplié quand on y entre. Retour : contenu → menu → accueil → Fire TV.
+- **Accueil** : la dernière chaîne en un appui, films et séries à finir, sport en direct, nouveautés.
+- **TV** : catégories, chaîne survolée en grand (programme, suite, aperçu vidéo), liste avec le programme
+  en cours de chaque chaîne.
+- **Guide** en grille, avec choix de la catégorie et retour à maintenant.
+- **Films, séries, sport, recherche, réglages** : même structure, même place pour les titres et l'heure.
+- Règle unique de focus : l'élément survolé est ivoire à texte sombre ; l'orange signifie « en cours ».
+
+## Télécommande
+| Touche | Listes | Direct | Film |
+|---|---|---|---|
+| OK | ouvrir | liste des chaînes | pause |
+| OK long | favori ou options | options | |
+| Haut / bas | se déplacer | zapper | commandes |
+| Gauche / droite | se déplacer | liste / infos | ∓ 10 s (plus vite si maintenu) |
+| ⏪ / ⏩ | page (guide : ∓ 2 h) | ⏪ chaîne d'avant | ∓ 10 s |
+| Lecture/pause | | favori | pause |
+| Menu | | options | commandes |
+| Chiffres | | aller à la chaîne | |
+
+Dans la liste du lecteur direct : gauche = catégories, droite = options.
 
 ## Sécurité
 - Mot de passe chiffré (AES-256-GCM, clé non extractible dans l'Android Keystore)
@@ -26,16 +38,14 @@ Inspiré de Tivimate, sans version payante.
 - Clé de signature fixe dans `app/signing/` : le dépôt doit rester **privé**
 
 ## Tests
-`./gradlew testDebugUnitTest` : 18 tests (analyse JSON tolérante, saisie, encodage des
-URL, authentification sur serveur simulé, absence du mot de passe dans les erreurs).
+`./gradlew testDirectDebugUnitTest` : analyse des données, sécurité, et parcours complet de l'app à la
+télécommande (`RemoteControlTest`, Robolectric) avec des captures dans `app/build/captures`.
+Sur une pull request, elles arrivent dans la pré-release `captures`, avec un APK d'essai signé.
 
 ## Compiler
 - **GitHub Actions** : chaque push sur `main` lance tests + lint + compilation
   et publie l'APK (onglet *Actions* → artefact `Canape-apk`).
 - **Android Studio** : ouvrir le dossier, puis *Build → Build APK(s)*.
 
-## Feuille de route
-1. Guide EPG complet en grille (xmltv.php), favoris, recherche
-2. Séries, reprise de lecture des films
-3. Replay / catch-up, plusieurs playlists, contrôle parental
-4. Multi-vue, enregistrement, décodeur FFmpeg (AC3/DTS)
+## Reste à faire
+Multi-vue, enregistrement, décodeur FFmpeg (AC3/DTS).

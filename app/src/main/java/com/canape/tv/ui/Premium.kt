@@ -1,5 +1,9 @@
 package com.canape.tv.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.tv.material3.Icon
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -20,9 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,20 +55,28 @@ fun PremiumDialog(vm: AppViewModel, feature: String?, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun PremiumCard(vm: AppViewModel, feature: String?, onDismiss: (() -> Unit)? = null) {
+fun PremiumCard(vm: AppViewModel, feature: String?, onDismiss: (() -> Unit)? = null, first: FocusRequester? = null) {
     val price by vm.billing.price.collectAsStateWithLifecycle()
     val activity = LocalContext.current.findActivity()
-    val buy = remember { FocusRequester() }
+    val buy = first ?: remember { FocusRequester() }
     Column(
         Modifier.width(460.dp).clip(RoundedCornerShape(20.dp))
-            .background(Brush.verticalGradient(listOf(PanelHigh, Panel))).padding(26.dp),
+            .background(Panel).padding(26.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("✦ Canapé Premium", style = MaterialTheme.typography.headlineSmall, color = Accent, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Premium, null, Modifier.size(26.dp), tint = Accent)
+            Text("Canapé Premium", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 10.dp))
+        }
         if (feature != null) Text("$feature fait partie de Premium.", color = TextMain)
         Text("Un seul achat, à vie. Pas d'abonnement, pas de publicité.", color = Muted)
         Spacer(Modifier.height(6.dp))
-        PREMIUM_FEATURES.forEach { Text("✓  $it", style = MaterialTheme.typography.bodyMedium) }
+        PREMIUM_FEATURES.forEach {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Check, null, Modifier.size(18.dp), tint = Accent)
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
+            }
+        }
         Spacer(Modifier.height(10.dp))
         TvButton("Débloquer Premium" + (price?.let { " · $it" } ?: ""), Modifier.fillMaxWidth().focusRequester(buy)) {
             if (activity != null) vm.buyPremium(activity)

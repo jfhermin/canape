@@ -1,0 +1,50 @@
+name: Captures d'écran
+
+# Pilote l'app à la télécommande sur une fausse Fire TV et range les captures dans la
+# pré-release « captures » du dépôt privé (images, journal, rapports de test, APK d'essai signé).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: captures
+  cancel-in-progress: true
+
+jobs:
+  captures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Tests et captures
+        run: |
+          set -o pipefail
+          ./gradlew testDirectDebugUnitTest 2>&1 | tee journal.txt
+      - name: APK d'essai
+        run: |
+          set -o pipefail
+          ./gradlew assembleDirectRelease 2>&1 | tee -a journal.txt
+      - name: Publier les captures
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p sortie && cp journal.txt sortie/ || true
+          cp -r app/build/captures sortie/ || true
+          cp -r app/build/test-results/testDirectDebugUnitTest sortie/resultats || true
+          (cd sortie && zip -qr ../captures.zip .)
+          gh release view captures >/dev/null 2>&1 || gh release create captures --prerelease --title "Captures d'écran" --notes "Dernières captures de l'interface"
+          gh release upload captures captures.zip --clobber
+          if ls app/build/outputs/apk/direct/release/*.apk; then
+            cp app/build/outputs/apk/direct/release/*.apk canape-essai.apk
+            gh release upload captures canape-essai.apk --clobber
+          fi

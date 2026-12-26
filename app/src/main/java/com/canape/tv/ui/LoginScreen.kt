@@ -46,8 +46,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.canape.tv.AppViewModel
@@ -70,24 +68,24 @@ fun LoginScreen(vm: AppViewModel, adding: Boolean = false) {
     Row(Modifier.fillMaxSize()) {
         // Panneau de marque
         Column(
-            Modifier.weight(1f).fillMaxHeight().padding(64.dp),
+            Modifier.weight(1f).fillMaxHeight().padding(start = EdgeH + 8.dp, end = 32.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(96.dp))
+            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(72.dp))
             Spacer(Modifier.height(24.dp))
-            Text("Canapé", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+            Text("Canapé", style = MaterialTheme.typography.displayMedium)
             Text("Toute votre TV, sans version payante.", style = MaterialTheme.typography.titleLarge, color = Muted)
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
             Tip("1", "Saisissez l'adresse du serveur donnée par votre fournisseur.")
             Tip("2", "Ou collez directement votre lien M3U complet : l'identifiant et le mot de passe seront lus dedans.")
             Tip("3", "Vos identifiants restent sur cette Fire TV, chiffrés.")
-            remote?.let { Tip("📱", "Plus simple au téléphone : ouvrez $it") }
+            remote?.let { Tip("4", "Plus simple au téléphone, sur le même Wi-Fi : ouvrez $it") }
         }
 
         // Carte de connexion
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(Panel).padding(32.dp),
+                Modifier.width(400.dp).clip(RoundedCornerShape(20.dp)).background(Panel).padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(if (adding) "Ajouter une playlist" else "Connexion", style = MaterialTheme.typography.headlineSmall)
@@ -97,18 +95,8 @@ fun LoginScreen(vm: AppViewModel, adding: Boolean = false) {
                 TvField("Mot de passe", pass, { pass = it }, KeyboardType.Password,
                     password = true, onDone = submit)
                 error?.let { Text(it, color = Danger) }
-                Button(
-                    onClick = submit,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.colors(
-                        containerColor = PanelHigh, contentColor = TextMain,
-                        focusedContainerColor = Accent, focusedContentColor = OnAccent,
-                    ),
-                ) {
-                    Text(if (busy) "Connexion en cours…" else if (adding) "Ajouter" else "Se connecter",
-                        modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
+                TvButton(if (busy) "Connexion en cours…" else if (adding) "Ajouter" else "Se connecter",
+                    Modifier.fillMaxWidth(), enabled = !busy, onClick = submit)
                 if (adding) TvButton("Annuler", Modifier.fillMaxWidth()) { vm.cancelLogin() }
             }
         }
@@ -118,7 +106,7 @@ fun LoginScreen(vm: AppViewModel, adding: Boolean = false) {
 @Composable
 private fun Tip(n: String, text: String) {
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(AccentSoft), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(14.dp)).background(PanelHigh), contentAlignment = Alignment.Center) {
             Text(n, color = Accent, fontWeight = FontWeight.Bold)
         }
         Text(text, color = Muted, modifier = Modifier.padding(start = 12.dp, top = 3.dp))
@@ -155,9 +143,9 @@ private fun TvField(
             focusedTextColor = TextMain,
             unfocusedTextColor = TextMain,
             cursorColor = Accent,
-            focusedBorderColor = Accent,
+            focusedBorderColor = Focus,
             unfocusedBorderColor = PanelHigh,
-            focusedLabelColor = Accent,
+            focusedLabelColor = TextMain,
             unfocusedLabelColor = Muted,
             focusedContainerColor = Night,
             unfocusedContainerColor = Night,

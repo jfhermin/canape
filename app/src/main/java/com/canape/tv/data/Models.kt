@@ -42,6 +42,7 @@ data class VodItem(
     val categoryId: String?,
     val extension: String,
     val rating: String?,
+    val added: Long? = null,       // date d'ajout chez le fournisseur (s)
 )
 
 data class Series(
@@ -52,6 +53,7 @@ data class Series(
     val plot: String,
     val rating: String?,
     val year: String?,
+    val updated: Long? = null,     // dernier épisode ajouté (s)
 )
 
 data class Episode(

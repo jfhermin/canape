@@ -16,7 +16,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 
@@ -28,10 +27,10 @@ fun CrashScreen(report: String, onContinue: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Canapé s'est fermé la dernière fois", style = MaterialTheme.typography.headlineSmall)
         Text("Prenez cet écran en photo et envoyez-le pour corriger le problème.", color = Muted)
-        Button(onClick = onContinue, modifier = Modifier.focusRequester(focus)) { Text("Continuer") }
+        TvButton("Continuer", Modifier.focusRequester(focus), onClick = onContinue)
         Text(
             report.lineSequence().take(18).joinToString("\n"),
-            fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextMain,
+            fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, color = TextMain,
             modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Panel).padding(16.dp),
         )
     }

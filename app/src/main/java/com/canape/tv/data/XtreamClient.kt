@@ -240,6 +240,7 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 categoryId = o.str("category_id"),
                 extension = o.str("container_extension")?.takeIf { safeExtension.matches(it) } ?: "mp4",
                 rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
+                added = o.str("added")?.toLongOrNull(),
             )
         }.distinctBy { it.id }
 
@@ -254,6 +255,7 @@ class XtreamClient(private val http: OkHttpClient, val credentials: Credentials)
                 plot = o.str("plot")?.trim().orEmpty().take(600),
                 rating = o.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
                 year = (o.str("releaseDate") ?: o.str("release_date"))?.take(4)?.takeIf { it.all(Char::isDigit) },
+                updated = o.str("last_modified")?.toLongOrNull(),
             )
         }.distinctBy { it.id }
 
