@@ -165,9 +165,32 @@ class RemoteControlTest {
         down(); shot("23-reglages-affichage")
         right(); expect("Ouvrir sur la liste"); ok(); assertTrue(vm.global.value.startOnTv)
         ok(); down(3); left(); expect("Lecture et affichage")
-        down(); right(); expect("Créer un code"); ok(); shot("24-code-parental"); back()
+        down(2); right(); expect("Créer un code"); ok(); shot("24-code-parental"); back()
         left(); down(); shot("25-reglages-rappels")
         down(4); shot("26-reglages-premium")
+    }
+
+    @Test fun langues() {
+        // Catégories : 0 FR, 1 PL, 2 US, 3 NL, 4 MU, 5 BE, 6 sans marque, 7 FR, 8 PL, 9 US…
+        rule.runOnUiThread { Demo.fill(vm, listOf("FR", "PL", "US", "NL", "MU", "BE", "")) }; settle()
+        open(Section.SETTINGS); down(2); expect("Langues"); settle(); shot("36-langues")
+        right(); expect("Toutes les langues")
+        down(); expect("Français (FR)"); ok(); assertEquals(setOf("FR"), vm.prefs.value.languages)
+        expect("Français (FR)"); shot("37-langues-choix") // le focus ne bouge pas : on peut en cocher plusieurs
+        assertEquals(setOf("0", "6", "7"), vm.channels.value.map { it.categoryId }.toSet())
+        rule.runOnUiThread { vm.setShowUntagged(false) }; settle()
+        assertEquals(setOf("0", "7"), vm.channels.value.map { it.categoryId }.toSet())
+        assertEquals(setOf("0"), vm.vod.value.map { it.categoryId }.toSet())
+        assertEquals(setOf("0"), vm.series.value.map { it.categoryId }.toSet())
+        assertEquals(setOf("0"), vm.recentMovies.value.map { it.categoryId }.toSet())
+        assertTrue(vm.liveCategories.value.all { it.name.startsWith("FR") })
+        rule.runOnUiThread { vm.search("ca") }; Thread.sleep(500); settle()
+        assertTrue(vm.searchResults.value.channels.all { it.categoryId in setOf("0", "7") })
+        open(Section.LIVE); shot("38-direct-langue"); left(); up()
+        assertEquals(FAVORITES, vm.selectedLiveCategory.value)
+        assertEquals(vm.prefs.value.favorites, vm.channels.value.map { it.id }) // les favoris ne sont jamais écartés
+        rule.runOnUiThread { vm.clearLanguages(); vm.selectedLiveCategory.value = null }; settle()
+        assertTrue(vm.channels.value.map { it.categoryId }.containsAll(listOf("1", "2", "3")))
     }
 
     @Test fun lecteurDirect() {

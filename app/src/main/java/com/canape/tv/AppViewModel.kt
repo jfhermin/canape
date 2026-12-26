@@ -10,6 +10,9 @@ import com.canape.tv.data.EpgEntry
 import com.canape.tv.data.Episode
 import com.canape.tv.data.GlobalPrefs
 import com.canape.tv.data.JsonCache
+import com.canape.tv.data.LangChoice
+import com.canape.tv.data.LangOption
+import com.canape.tv.data.Languages
 import com.canape.tv.data.LiveChannel
 import com.canape.tv.data.Playable
 import com.canape.tv.data.Profile
@@ -19,6 +22,7 @@ import com.canape.tv.data.Reminder
 import com.canape.tv.data.Series
 import com.canape.tv.data.SeriesInfo
 import com.canape.tv.data.SettingsStore
+import com.canape.tv.data.Shelf
 import com.canape.tv.data.Smart
 import com.canape.tv.data.VodItem
 import com.canape.tv.data.WatchProgress
@@ -35,7 +39,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -192,15 +198,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (k in prefs.value.lockedCategories) pinRequest.value = { apply() } else apply()
     }
 
+    // ---------------- Langues
+    private val langChoice = prefs.map { it.langChoice }.distinctUntilChanged()
+
+    /** Rubrique filtrée par langue. Liste et filtre arrivent ensemble : rien d'écarté n'apparaît, même un instant. */
+    private fun <T> shelf(cats: StateFlow<List<Category>>, items: StateFlow<List<T>>, categoryId: (T) -> String?, name: (T) -> String): StateFlow<Shelf<T>> =
+        combine(cats, items, langChoice) { c, i, choice -> Languages.filter(c, i, choice, categoryId, name) }
+            .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, Shelf.empty())
+
+    fun toggleLanguage(code: String) = updateLanguages { it.copy(codes = if (code in it.codes) it.codes - code else it.codes + code) }
+    fun clearLanguages() = updateLanguages { it.copy(codes = emptySet()) }
+    fun setShowUntagged(on: Boolean) = updateLanguages { it.copy(showUntagged = on) }
+    fun setSplitEnglish(on: Boolean) = updateLanguages { Languages.withSplit(it, on) }
+
+    private fun updateLanguages(f: (LangChoice) -> LangChoice) {
+        updatePrefs { p -> f(p.langChoice).let { p.copy(languages = it.codes, showUntagged = it.showUntagged, splitEnglish = it.splitEnglish) } }
+        leaveCategories()
+    }
+
+    /** La catégorie ouverte vient peut-être d'être écartée : on repart de « Toutes ». */
+    private fun leaveCategories() {
+        if (selectedLiveCategory.value !in listOf(FAVORITES, FOR_YOU)) selectedLiveCategory.value = null
+        if (selectedVodCategory.value != RESUME) selectedVodCategory.value = null
+        if (selectedSeriesCategory.value != RESUME) selectedSeriesCategory.value = null
+    }
+
     // ---------------- Chaînes
     private val rawLiveCategories = MutableStateFlow<List<Category>>(emptyList())
-    val liveCategories: StateFlow<List<Category>> = combine(rawLiveCategories, prefs) { c, p -> arrange("live", c, p) }
+    private val allChannels = MutableStateFlow<List<LiveChannel>>(emptyList())
+    private val liveShelf = shelf(rawLiveCategories, allChannels, { it.categoryId }, { it.name })
+    val liveCategories: StateFlow<List<Category>> = combine(liveShelf, prefs) { s, p -> arrange("live", s.cats, p) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val allLiveCategories: StateFlow<List<Category>> = rawLiveCategories
-    private val allChannels = MutableStateFlow<List<LiveChannel>>(emptyList())
     val selectedLiveCategory = MutableStateFlow<String?>(null) // null = toutes, FAVORITES, FOR_YOU
     val channels: StateFlow<List<LiveChannel>> =
-        combine(allChannels, selectedLiveCategory, prefs, global, rawLiveCategories) { list, cat, p, g, cats ->
+        combine(liveShelf, selectedLiveCategory, prefs, global) { shelf, cat, p, g ->
+            val list = shelf.items
             val hiddenCats = p.hiddenCategories.filter { it.startsWith("live:") }.map { it.removePrefix("live:") }.toSet()
             val dayAgo = System.currentTimeMillis() / 1000 - 86_400
             fun visible(ch: LiveChannel) = ch.categoryId !in hiddenCats &&
@@ -208,10 +241,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             when (cat) {
                 null -> {
                     // « Toutes » exclut les catégories verrouillées.
-                    val locked = cats.filter { isLocked("live", it) }.map { it.id }.toSet()
+                    val locked = shelf.cats.filter { isLocked("live", it) }.map { it.id }.toSet()
                     list.filter { visible(it) && it.categoryId !in locked }
                 }
-                FAVORITES -> { val byId = list.associateBy { it.id }; p.favorites.mapNotNull { byId[it] } }
+                // Un favori reste visible quelle que soit sa langue : il a été choisi un par un.
+                FAVORITES -> { val byId = shelf.all.associateBy { it.id }; p.favorites.mapNotNull { byId[it] } }
                 FOR_YOU -> {
                     val byId = list.associateBy { it.id }
                     Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).mapNotNull { byId[it] }
@@ -234,22 +268,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Films
     private val rawVodCategories = MutableStateFlow<List<Category>>(emptyList())
-    val vodCategories: StateFlow<List<Category>> = combine(rawVodCategories, prefs) { c, p -> arrange("vod", c, p) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val allVod = MutableStateFlow<List<VodItem>>(emptyList())
+    private val vodShelf = shelf(rawVodCategories, allVod, { it.categoryId }, { it.name })
+    val vodCategories: StateFlow<List<Category>> = combine(vodShelf, prefs) { s, p -> arrange("vod", s.cats, p) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val selectedVodCategory = MutableStateFlow<String?>(null)
     /** Films et épisodes commencés, du plus récent au plus ancien. */
     val progress = MutableStateFlow<List<WatchProgress>>(emptyList())
 
     val vod: StateFlow<List<VodItem>> =
-        combine(allVod, selectedVodCategory, progress, rawVodCategories, prefs) { list, cat, prog, cats, _ ->
+        combine(vodShelf, selectedVodCategory, progress, prefs) { shelf, cat, prog, _ ->
+            val list = shelf.items
             when (cat) {
                 null -> {
-                    val locked = cats.filter { isLocked("vod", it) }.map { it.id }.toSet()
+                    val locked = shelf.cats.filter { isLocked("vod", it) }.map { it.id }.toSet()
                     list.filter { it.categoryId !in locked }
                 }
                 RESUME -> {
-                    val byId = list.associateBy { it.id }
+                    val byId = shelf.all.associateBy { it.id }
                     prog.filter { it.isResumable && it.key.startsWith("movie:") }
                         .mapNotNull { byId[it.key.removePrefix("movie:").toIntOrNull()] }
                 }
@@ -259,24 +295,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Séries
     private val rawSeriesCategories = MutableStateFlow<List<Category>>(emptyList())
-    val seriesCategories: StateFlow<List<Category>> = combine(rawSeriesCategories, prefs) { c, p -> arrange("series", c, p) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     private val allSeries = MutableStateFlow<List<Series>>(emptyList())
+    private val seriesShelf = shelf(rawSeriesCategories, allSeries, { it.categoryId }, { it.name })
+    val seriesCategories: StateFlow<List<Category>> = combine(seriesShelf, prefs) { s, p -> arrange("series", s.cats, p) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val selectedSeriesCategory = MutableStateFlow<String?>(null)
     val series: StateFlow<List<Series>> =
-        combine(allSeries, selectedSeriesCategory, progress, rawSeriesCategories, prefs) { list, cat, prog, cats, _ ->
+        combine(seriesShelf, selectedSeriesCategory, progress, prefs) { shelf, cat, prog, _ ->
+            val list = shelf.items
             when (cat) {
                 null -> {
-                    val locked = cats.filter { isLocked("series", it) }.map { it.id }.toSet()
+                    val locked = shelf.cats.filter { isLocked("series", it) }.map { it.id }.toSet()
                     list.filter { it.categoryId !in locked }
                 }
                 RESUME -> {
-                    val byId = list.associateBy { it.id }
+                    val byId = shelf.all.associateBy { it.id }
                     prog.mapNotNull { it.seriesId }.distinct().mapNotNull { byId[it] }
                 }
                 else -> list.filter { it.categoryId == cat }
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Langues repérées dans la playlist. Calculées seulement quand les réglages les affichent ; null = en cours. */
+    val languageOptions: StateFlow<List<LangOption>?> =
+        combine(liveShelf, vodShelf, seriesShelf, prefs.map { it.splitEnglish }.distinctUntilChanged()) { l, v, s, split ->
+            Languages.options(listOf(l, v, s), split,
+                { when (it) { is LiveChannel -> it.categoryId; is VodItem -> it.categoryId; is Series -> it.categoryId; else -> null } },
+                { when (it) { is LiveChannel -> it.name; is VodItem -> it.name; is Series -> it.name; else -> "" } })
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private val seriesInfoCache = mutableMapOf<Int, SeriesInfo>()
     val seriesInfo = MutableStateFlow<SeriesInfo?>(null)
     val seriesInfoError = MutableStateFlow<String?>(null)
@@ -291,11 +338,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Vos chaînes : la dernière regardée, puis « Pour vous », puis les favoris ; à défaut, le début de la liste. */
     val homeChannels: StateFlow<List<LiveChannel>> =
-        combine(allChannels, rawLiveCategories, prefs, global, premium) { list, cats, p, g, prem ->
-            val locked = lockedIds("live", cats, p, g)
-            val open = list.filter { it.categoryId !in locked }
-            val byId = open.associateBy { it.id }
-            val forYou = if (prem) Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) else emptyList()
+        combine(liveShelf, prefs, global, premium) { shelf, p, g, prem ->
+            val locked = lockedIds("live", shelf.allCats, p, g)
+            val open = shelf.items.filter { it.categoryId !in locked }
+            val byId = shelf.all.filter { it.categoryId !in locked }.associateBy { it.id }
+            val forYou = if (prem) Smart.forYou(p.watchStats, Calendar.getInstance().get(Calendar.HOUR_OF_DAY)).filter(open.mapTo(HashSet()) { it.id }::contains) else emptyList()
             val mine = (listOfNotNull(p.lastChannelId) + forYou + p.favorites).distinct().mapNotNull { byId[it] }
             (if (mine.size >= 4) mine else (mine + open.take(12)).distinctBy { it.id }).take(20)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -312,14 +359,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .distinctBy { it.seriesId?.let { id -> "series:$id" } ?: it.key }.take(20)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val recentMovies: StateFlow<List<VodItem>> = combine(allVod, rawVodCategories, prefs, global) { list, cats, p, g ->
-        val locked = lockedIds("vod", cats, p, g)
-        list.filter { it.categoryId !in locked && it.poster != null }.sortedByDescending { it.added ?: 0 }.take(20)
+    val recentMovies: StateFlow<List<VodItem>> = combine(vodShelf, prefs, global) { shelf, p, g ->
+        val locked = lockedIds("vod", shelf.cats, p, g)
+        shelf.items.filter { it.categoryId !in locked && it.poster != null }.sortedByDescending { it.added ?: 0 }.take(20)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val recentSeries: StateFlow<List<Series>> = combine(allSeries, rawSeriesCategories, prefs, global) { list, cats, p, g ->
-        val locked = lockedIds("series", cats, p, g)
-        list.filter { it.categoryId !in locked && it.cover != null }.sortedByDescending { it.updated ?: 0 }.take(20)
+    val recentSeries: StateFlow<List<Series>> = combine(seriesShelf, prefs, global) { shelf, p, g ->
+        val locked = lockedIds("series", shelf.cats, p, g)
+        shelf.items.filter { it.categoryId !in locked && it.cover != null }.sortedByDescending { it.updated ?: 0 }.take(20)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Reprend un film là où il s'était arrêté, ou ouvre la fiche de la série sur le bon épisode. */
@@ -341,9 +388,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         channel.epgChannelId?.let { fullEpg.value[it] } ?: epg.value[channel.id].orEmpty()
 
     /** Émissions sportives en cours et à venir (48 h), tirées du guide complet. */
-    val sport: StateFlow<List<Pair<LiveChannel, EpgEntry>>> = combine(fullEpg, allChannels) { guide, chans ->
+    val sport: StateFlow<List<Pair<LiveChannel, EpgEntry>>> = combine(fullEpg, liveShelf) { guide, shelf ->
         val now = System.currentTimeMillis() / 1000
-        val byEpg = chans.filter { !it.epgChannelId.isNullOrBlank() }.groupBy { it.epgChannelId!! }
+        val byEpg = shelf.items.filter { !it.epgChannelId.isNullOrBlank() }.groupBy { it.epgChannelId!! }
         val out = ArrayList<Pair<LiveChannel, EpgEntry>>()
         for ((id, list) in guide) {
             val ch = byEpg[id]?.firstOrNull() ?: continue
@@ -683,7 +730,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Liste de zapping : la catégorie affichée si elle contient la chaîne, sinon toutes les chaînes. */
     fun zapList(channelId: Int): List<LiveChannel> =
-        channels.value.takeIf { l -> l.any { it.id == channelId } } ?: allChannels.value
+        channels.value.takeIf { l -> l.any { it.id == channelId } }
+            ?: liveShelf.value.items.takeIf { l -> l.any { it.id == channelId } } ?: allChannels.value
 
     fun playLive(channel: LiveChannel) {
         val c = client ?: return
@@ -820,7 +868,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val lockedLive = rawLiveCategories.value.filter { isLocked("live", it) }.map { it.id }.toSet()
             val lockedVod = rawVodCategories.value.filter { isLocked("vod", it) }.map { it.id }.toSet()
             val lockedSeries = rawSeriesCategories.value.filter { isLocked("series", it) }.map { it.id }.toSet()
-            val channels = allChannels.value.filter { it.categoryId !in lockedLive }
+            val channels = liveShelf.value.items.filter { it.categoryId !in lockedLive }
             val byEpgId = channels.filter { it.epgChannelId != null }.groupBy { it.epgChannelId!! }
             val now = System.currentTimeMillis() / 1000
             val programs = ArrayList<Pair<LiveChannel, EpgEntry>>()
@@ -832,8 +880,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             searchResults.value = SearchResults(
                 channels = channels.asSequence().filter { match(it.name) }.take(40).toList(),
                 programs = programs.sortedBy { it.second.start }.take(40),
-                movies = allVod.value.asSequence().filter { it.categoryId !in lockedVod && match(it.name) }.take(40).toList(),
-                series = allSeries.value.asSequence().filter { it.categoryId !in lockedSeries && match(it.name) }.take(40).toList(),
+                movies = vodShelf.value.items.asSequence().filter { it.categoryId !in lockedVod && match(it.name) }.take(40).toList(),
+                series = seriesShelf.value.items.asSequence().filter { it.categoryId !in lockedSeries && match(it.name) }.take(40).toList(),
             )
         }
     }
@@ -862,6 +910,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val b = json.decodeFromString<Backup>(text)
         require(b.app == "Canapé") { "Ce fichier n'est pas une sauvegarde Canapé" }
         updatePrefs { b.prefs }
+        leaveCategories()
         val store = progressStore
         b.progress.forEach(store::put)
         progress.value = store.all()

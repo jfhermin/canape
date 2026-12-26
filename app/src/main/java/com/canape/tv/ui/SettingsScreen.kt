@@ -48,10 +48,13 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.canape.tv.AppViewModel
 import com.canape.tv.BuildConfig
+import com.canape.tv.data.LangOption
+import com.canape.tv.data.Languages
 
 private enum class Page(val label: String, val icon: ImageVector) {
     PLAYLISTS("Playlists", Icons.Playlist),
     DISPLAY("Lecture et affichage", Icons.Tv),
+    LANGUAGES("Langues", Icons.Subtitles),
     PARENTAL("Contrôle parental", Icons.Lock),
     REMINDERS("Rappels", Icons.Bell),
     SLEEP("Minuterie de veille", Icons.Sleep),
@@ -146,9 +149,11 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
 
     // On entre toujours par la première ligne : pas de réglage sensible activé par un OK de trop.
     val entry = remember { FocusRequester() }
+    val languages = if (page == Page.LANGUAGES) vm.languageOptions.collectAsStateWithLifecycle().value else null
     val entryIndex = when (page) {
         Page.PLAYLISTS, Page.PARENTAL, Page.SLEEP, Page.PHONE, Page.CONTENT -> 1
         Page.DISPLAY -> 0
+        Page.LANGUAGES -> if (languages.isNullOrEmpty()) -1 else 1
         Page.REMINDERS -> if (prefs.reminders.isEmpty()) -1 else 1
         Page.PREMIUM, Page.ABOUT -> -1
     }
@@ -198,6 +203,33 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
                         val (kind, id) = key.split(":", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                         Setting(vm.categoryName(key), null, Icons.Hide) { vm.toggleHidden(kind, id) }
                     }
+                }
+            }
+            Page.LANGUAGES -> {
+                val found = languages.orEmpty().filter { it.code != Languages.UNTAGGED }
+                val untagged = languages.orEmpty().firstOrNull { it.code == Languages.UNTAGGED }
+                note(when {
+                    languages == null -> "Recherche des langues de votre playlist…"
+                    found.isEmpty() -> "Aucune langue reconnue dans les noms de cette playlist."
+                    prefs.languages.isEmpty() -> "Tout est affiché. Cochez une ou plusieurs langues pour ne voir qu'elles."
+                    else -> "Seules les langues cochées sont affichées. Vos favoris et vos reprises restent toujours visibles."
+                })
+                // Un choix peut ne plus exister dans la playlist : il reste décochable.
+                val gone = (prefs.languages - found.map { it.code }.toSet()).map { LangOption(it, Languages.label(it), 0, emptyList()) }
+                if (languages != null) item(key = "toutes") {
+                    Setting("Toutes les langues", null, toggle = prefs.languages.isEmpty(), entry = entry) { vm.clearLanguages() }
+                }
+                if (languages != null) items(found + gone, key = { it.code }) { l ->
+                    Setting(l.label, (listOf(plural(l.count)) + l.examples).joinToString("  ·  "),
+                        toggle = l.code in prefs.languages) { vm.toggleLanguage(l.code) }
+                }
+                if (untagged != null && found.isNotEmpty()) item(key = "non-classes") {
+                    Setting("Montrer aussi les contenus non classés", (listOf(plural(untagged.count)) + untagged.examples).joinToString("  ·  "),
+                        toggle = prefs.showUntagged) { vm.setShowUntagged(!prefs.showUntagged) }
+                }
+                if (found.any { it.code in setOf("EN", "UK", "US") }) item(key = "anglais") {
+                    Setting("Séparer Royaume-Uni et États-Unis", "Sinon, EN, UK et US sont réunis sous « Anglais »",
+                        toggle = prefs.splitEnglish) { vm.setSplitEnglish(!prefs.splitEnglish) }
                 }
             }
             Page.PARENTAL -> {
@@ -263,6 +295,8 @@ private fun SettingsPage(vm: AppViewModel, page: Page, modifier: Modifier, onDel
         }
     }
 }
+
+private fun plural(n: Int) = if (n > 1) "$n contenus" else "$n contenu"
 
 private fun LazyListScope.note(text: String) = item {
     Text(text, color = Muted, style = MaterialTheme.typography.bodyMedium,

@@ -44,11 +44,13 @@ object Demo {
         "Une place au soleil couchant", "Le Pont de verre", "Minuit moins une", "L'Archipel", "Sans retour", "Le Jardin d'hiver",
         "Cap au sud", "Les Passagers", "Deux saisons", "Le Silence des dunes", "Altitude", "Rue des Lilas", "Le Veilleur")
 
-    fun fill(vm: AppViewModel) {
+    /** [tags] : marques de langue mises devant les catégories, à tour de rôle (« FR | Cinéma »). */
+    fun fill(vm: AppViewModel, tags: List<String> = emptyList()) {
+        fun tag(i: Int, n: String) = if (tags.isEmpty()) n else tags[i % tags.size].let { if (it.isEmpty()) n else "$it | $n" }
         val now = System.currentTimeMillis() / 1000
         val base = now / 1800 * 1800
         val cats = listOf("Généralistes", "Cinéma", "Sport", "Informations", "Documentaires", "Jeunesse", "Musique", "Régions",
-            "Belgique", "Suisse", "Canada", "XXX Adultes", "Radios").mapIndexed { i, n -> Category("$i", n) }
+            "Belgique", "Suisse", "Canada", "XXX Adultes", "Radios").mapIndexed { i, n -> Category("$i", tag(i, n)) }
         val chans = names.mapIndexed { i, n ->
             LiveChannel(100 + i, i + 1, n, if (i % 9 == 8) null else "logo:$i:$n", "${i % 10}", "epg$i", i % 3 == 0, if (i % 3 == 0) 3 else 0)
         }
@@ -71,8 +73,8 @@ object Demo {
             Episode(s * 100 + e, s, e, listOf("Marée basse", "Le retour", "Sous la digue", "Lettres mortes", "Le témoin", "Brouillard", "La jetée", "Aube")[e - 1], "mp4", "", 3120, null) } }
         vm.showDemo(
             cats, chans, guide,
-            listOf("Nouveautés", "Drames", "Thrillers").mapIndexed { i, n -> Category("$i", n) }, movies,
-            listOf("Séries françaises", "Séries du monde").mapIndexed { i, n -> Category("$i", n) }, series,
+            listOf("Nouveautés", "Drames", "Thrillers").mapIndexed { i, n -> Category("$i", tag(i, n)) }, movies,
+            listOf("Séries françaises", "Séries du monde").mapIndexed { i, n -> Category("$i", tag(i, n)) }, series,
             mapOf(1 to SeriesInfo(episodes)),
             listOf(
                 WatchProgress("episode:103", "Port-Gris", "S1 · É3 · Sous la digue", "poster:30:Port-Gris", 1_500_000, 3_120_000, 5, 1),
