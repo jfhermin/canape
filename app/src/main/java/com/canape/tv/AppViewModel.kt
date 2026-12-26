@@ -407,8 +407,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var webRemote: WebRemote? = null
     val webRemoteInfo = MutableStateFlow<String?>(null)
 
+    private val startup: Job
+
     init {
-        viewModelScope.launch {
+        startup = viewModelScope.launch {
             store.migrate()
             global.value = store.globalPrefs()
             val list = store.profiles()
@@ -893,6 +895,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         movieCats: List<Category>, movies: List<VodItem>, seriesCats: List<Category>, shows: List<Series>,
         infos: Map<Int, SeriesInfo>, watched: List<WatchProgress>, p: ProfilePrefs,
     ) {
+        startup.cancel() // sinon la lecture des réglages, plus lente, ramènerait à la connexion
         prefs.value = p
         rawLiveCategories.value = cats; allChannels.value = chans; fullEpg.value = guide
         rawVodCategories.value = movieCats; allVod.value = movies

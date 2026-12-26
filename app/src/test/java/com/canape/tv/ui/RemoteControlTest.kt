@@ -48,8 +48,7 @@ class RemoteControlTest {
         Demo.installImages(ApplicationProvider.getApplicationContext())
         vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
         rule.setContent { AppTheme { App(vm) } }
-        // Laisse le démarrage normal se finir : sans playlist, il mène à l'écran de connexion.
-        runCatching { rule.waitUntil(30_000) { vm.screen.value != Screen.Loading } }
+        settle()
     }
 
     private fun demo() { rule.runOnUiThread { Demo.fill(vm) }; settle() }
@@ -186,8 +185,9 @@ class RemoteControlTest {
     }
 
     @Test fun connexionEtCode() {
-        rule.runOnUiThread { vm.screen.value = Screen.Login() }; settle(); shot("34-connexion")
         demo()
+        rule.runOnUiThread { vm.screen.value = Screen.Login() }; settle(); shot("34-connexion")
+        rule.runOnUiThread { vm.screen.value = Screen.Home }
         rule.runOnUiThread { vm.global.value = vm.global.value.copy(pinHash = SettingsStore.hashPin("1234")) }
         open(Section.LIVE); left()
         var opened = false
