@@ -201,7 +201,7 @@ class RemoteControlTest {
             while (!ok()) { assertTrue(what, System.currentTimeMillis() < end); settle() }
         }
         until("films") { vm.vod.value.size == 120_018 }
-        until("nouveautés") { vm.recentMovies.value.size == 20 }
+        until("nouveautés") { vm.recentMovies.value.size == 18 } // les films ajoutés n'ont pas d'affiche
         assertEquals("La Dernière Marée", vm.recentMovies.value.first().name)
         open(Section.MOVIES); expect("La Dernière Marée"); shot("39-gros-catalogue")
 
