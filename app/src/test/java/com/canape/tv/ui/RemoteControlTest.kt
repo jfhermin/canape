@@ -128,7 +128,7 @@ class RemoteControlTest {
         expect("Toutes"); assertEquals(null, vm.selectedLiveCategory.value)
         shot("06-direct-categories")
         up(); assertEquals(FAVORITES, vm.selectedLiveCategory.value)
-        right(); down(3); expect("Terres Sauvages"); shot("07-direct-favoris")
+        right(); expect("Canal Azur"); down(2); expect("Terres Sauvages"); shot("07-direct-favoris")
         left(); down(); right(); press(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 2)
         assertTrue(focused(), focused().isNotEmpty()); shot("08-direct-page")
     }
